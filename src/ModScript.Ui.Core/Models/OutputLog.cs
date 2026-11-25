@@ -69,7 +69,13 @@ public sealed class OutputLog
                     case FinishStatus.Stopped: Add(OutputKind.Warning, "已停止", time: f.Time); break;
                     default: Add(OutputKind.Error, $"失敗：{Describe(f.Error)}", f.Error?.Span.StartLine, f.Time); break;
                 }
-                if (f.Finally is { Status: not FinallyStatus.Completed } fin)
+                if (f.Finally is { Status: FinallyStatus.Completed } done)
+                {
+                    // 成功時也記一筆：跑完後編輯器只留紅行，看不出 finally 有沒有跑（D-033）
+                    var ms = Math.Round(done.Elapsed.TotalMilliseconds).ToString(CultureInfo.InvariantCulture);
+                    Add(OutputKind.Info, $"finally 完成（{ms} ms）", time: f.Time);
+                }
+                else if (f.Finally is { } fin)
                 {
                     var what = fin.Status == FinallyStatus.TimedOut ? "finally 逾時" : "finally 失敗";
                     Add(OutputKind.Error, $"{what}：{Describe(fin.Error)}", fin.Error?.Span.StartLine, f.Time);

@@ -252,6 +252,7 @@ TextDocument 不是視覺元件，放在 ViewModel 可以用 `TextAnchor` 讓斷
 - `.claude/skills/modscript/SKILL.md` 只是讓 Claude Code 在專案內自動發現的入口，內容指向 `skills/modscript/`；name / description 必須與主 skill 相同（有測試）。
 - `AGENTS.md`（通用 agent 說明）、`CLAUDE.md`（`@AGENTS.md`）、`llms.txt`（索引）。
 - `DocumentationTests`：文件中所有 ` ```mbs ` 範例都要通過靜態檢查且沒有警告；第一行寫 `// expect: MSxxxx` 的錯誤範例必須剛好產生那些錯誤代碼。`DiagnosticCodes`、`RuntimeCodes` 的每個代碼都必須出現在 diagnostics.md；文件中的相對連結必須存在。
+- 實際執行（使用者要求：有格式檢查也要確認可執行）：文件中的範例（`// expect:` 除外）與 `examples/*.mbs` 都用全新的模擬裝置（全部為 0）各跑一次，平行執行；超過 1 秒還沒結束就 Stop（finally 照常執行）。只有 **script 本身的錯誤**算失敗：未被攔截的 `script` / `internal` 類別錯誤（D-044），含 finally 內的。`expect` / `wait` 逾時與 Modbus 錯誤不算（模擬裝置的狀態本來就和範例設想的真實裝置不同）；被 `try` 攔截的也不算（刻意示範）。另有測試確認這個檢查抓得到型別錯誤與 finally 內的錯誤。
 
 ## Formatter
 

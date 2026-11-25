@@ -162,7 +162,7 @@ PLC 手冊常寫 `40001`、`30001`、`10001`、`00001`。對應方式：
 | Bool | `ON` `OFF` `true` `false`、比較結果、coil/di 讀取 |
 | Duration | 時間字面值 |
 | Array | 範圍讀取、陣列字面值 `[a, b, c]` |
-| String | 字串字面值、`catch` 內的 `error_kind` / `error_code` / `error_message`。**只能**用在 `log`、`fail`、`connect`、插值，以及字串之間的 `==` / `!=` |
+| String | 字串字面值、`:ascii` 讀取、`catch` 內的 `error_kind` / `error_code` / `error_message`。可以存進變數；**只能**用在 `log`、`fail`、`connect`、插值，以及字串之間的 `==` / `!=` |
 
 ### 運算子（優先順序由高到低）
 
@@ -395,4 +395,6 @@ finally {
 
 ## 10. 不支援的功能
 
-使用者自訂函式、import、goto / 標籤（用 `retry` 或外層 `loop`）、自動重試或自動重連（用 `try` / `catch` + `retry` 自己寫）、多條同時連線、格式字串、字串變數、陣列索引 / 長度、FC22 mask write、Modbus slave 模式。需要這些時請告訴使用者目前做不到，並提出替代寫法（例如用 `repeat` 展開、用多個 `let`）。
+使用者自訂函式、import、goto / 標籤（用 `retry` 或外層 `loop`）、自動重試或自動重連（用 `try` / `catch` + `retry` 自己寫）、多條同時連線、格式字串、字串運算（串接、長度、子字串、取單一字元、與數字互轉、大小比較）、陣列索引 / 長度、FC22 mask write、Modbus slave 模式。需要這些時請告訴使用者目前做不到，並提出替代寫法（例如用 `repeat` 展開、用多個 `let`；要組合文字就用插值 `"{a}{b}"`）。
+
+> 字串**可以**存進變數（`let name = "Pump-1"`、`let model = hr[0..4]:ascii`），也能重新指定與比對；不支援的是上面列的字串運算。

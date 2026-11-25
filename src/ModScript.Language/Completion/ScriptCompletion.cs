@@ -64,7 +64,7 @@ public static class ScriptCompletion
 
     private static readonly string[] Spaces = ["coil", "di", "hr", "ir"];
     private static readonly string[] Constants = ["ON", "OFF", "true", "false"];
-    private static readonly string[] Types = ["u16", "i16", "u32", "i32", "f32", "f64"];
+    private static readonly string[] Types = ["u16", "i16", "u32", "i32", "f32", "f64", "ascii"];
     private static readonly string[] WaitModifiers = ["every", "timeout", "else"];
 
     // ───────────────────────── 進入點 ─────────────────────────
@@ -393,7 +393,7 @@ public static class ScriptCompletion
         return items;
     }
 
-    private static readonly HashSet<string> OperandEndKeywords = ["ON", "OFF", "true", "false", "u16", "i16", "u32", "i32", "f32", "f64"];
+    private static readonly HashSet<string> OperandEndKeywords = ["ON", "OFF", "true", "false", "u16", "i16", "u32", "i32", "f32", "f64", "ascii"];
 
     private static bool EndsOperand(IToken t) =>
         t.Type is ModScriptLexer.ID or ModScriptLexer.INT or ModScriptLexer.HEX or ModScriptLexer.FLOAT

@@ -44,7 +44,7 @@ regRef       : space=('coil' | 'di' | 'hr' | 'ir')
                '[' expr ('..' expr)? ']'
                ('.' INT)?
                (':' dtype)? ;
-dtype        : 'u16' | 'i16' | 'u32' | 'i32' | 'f32' | 'f64' ;
+dtype        : 'u16' | 'i16' | 'u32' | 'i32' | 'f32' | 'f64' | 'ascii' ;   // ascii 見 D-047
 
 expr         : '(' expr ')'                                          # Paren
              | regRef                                                # Read

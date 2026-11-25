@@ -96,7 +96,7 @@ public class CompletionTests
     [InlineData("connect rtu \"COM3\" baud 9600 unit 2 ▌", new[] { "parity", "stopbits", "timeout" })]
     [InlineData("connect rtu \"COM3\" parity ▌", new[] { "N", "E", "O" })]
     [InlineData("connect rtu \"COM3\" baud ▌", new string[0])]
-    [InlineData("option ▌", new[] { "byteorder", "addressing", "write_mode", "wait_every" })]
+    [InlineData("option ▌", new[] { "byteorder", "addressing", "write_mode", "wait_every", "ascii_order" })]
     [InlineData("option byteorder = ▌", new[] { "ABCD", "CDAB", "BADC", "DCBA" })]
     [InlineData("option addressing = ▌", new[] { "zero_based", "one_based" })]
     [InlineData("option write_mode = ▌", new[] { "auto", "fc16" })]
@@ -119,7 +119,7 @@ public class CompletionTests
         var r = At(C + line);
         Assert.Equal(expected, r is not null);
         if (!expected) return;
-        Assert.Equal(new[] { "u16", "i16", "u32", "i32", "f32", "f64" }, r!.Items.Select(i => i.Text));
+        Assert.Equal(new[] { "u16", "i16", "u32", "i32", "f32", "f64", "ascii" }, r!.Items.Select(i => i.Text));
         Assert.True(r.TriggerOnEmptyPrefix);
     }
 
@@ -310,7 +310,7 @@ public class CompletionTests
         foreach (var (key, values) in CompletionCatalog.OptionValues)
             foreach (var (value, _) in values)
                 Assert.Empty(ScriptCompiler.Compile($"option {key} = {value}").Diagnostics);
-        Assert.Equal(new[] { "byteorder", "addressing", "write_mode", "wait_every" }, CompletionCatalog.OptionKeys.Keys);
+        Assert.Equal(new[] { "byteorder", "addressing", "write_mode", "wait_every", "ascii_order" }, CompletionCatalog.OptionKeys.Keys);
         Assert.Empty(ScriptCompiler.Compile("option wait_every = 50ms").Diagnostics);
         foreach (var (p, _) in CompletionCatalog.ParityValues)
             Assert.Empty(ScriptCompiler.Compile($"connect rtu \"COM3\" baud 9600 parity {p} stopbits 1 unit 2 timeout 1s").Diagnostics);

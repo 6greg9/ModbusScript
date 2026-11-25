@@ -37,7 +37,7 @@
     </Keywords>
 
     <Keywords color="Type">
-      <Word>u16</Word><Word>i16</Word><Word>u32</Word><Word>i32</Word><Word>f32</Word><Word>f64</Word>
+      <Word>u16</Word><Word>i16</Word><Word>u32</Word><Word>i32</Word><Word>f32</Word><Word>f64</Word><Word>ascii</Word>
     </Keywords>
 
     <Keywords color="Constant">

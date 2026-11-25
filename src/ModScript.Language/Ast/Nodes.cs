@@ -6,7 +6,8 @@ public abstract record Node(SourceSpan Span);
 
 public enum AddressSpace { Coil, DiscreteInput, InputRegister, HoldingRegister }
 
-public enum DataType { U16, I16, U32, I32, F32, F64 }
+/// <summary>暫存器的編碼。Ascii：每個暫存器 2 個 ASCII 字元，範圍讀成一個字串（D-047）。</summary>
+public enum DataType { U16, I16, U32, I32, F32, F64, Ascii }
 
 public enum TransportKind { Tcp, Rtu }
 
@@ -43,7 +44,7 @@ public static class AstExtensions
 
     public static int RegisterCount(this DataType t) => t switch
     {
-        DataType.U16 or DataType.I16 => 1,
+        DataType.U16 or DataType.I16 or DataType.Ascii => 1,
         DataType.U32 or DataType.I32 or DataType.F32 => 2,
         DataType.F64 => 4,
         _ => throw new ArgumentOutOfRangeException(nameof(t)),

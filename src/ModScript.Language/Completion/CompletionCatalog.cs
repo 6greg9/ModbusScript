@@ -53,6 +53,7 @@ public static class CompletionCatalog
         ["i32"] = "有號 32 位元（2 個暫存器，依 byteorder）",
         ["f32"] = "32 位元浮點數（2 個暫存器，依 byteorder）",
         ["f64"] = "64 位元浮點數（4 個暫存器，依 byteorder）",
+        ["ascii"] = "ASCII 字串（每個暫存器 2 個字元，範圍讀成一個字串；位元組順序依 ascii_order）",
         ["ON"] = "布林真（等同 true）",
         ["OFF"] = "布林假（等同 false）",
         ["true"] = "布林真（等同 ON）",
@@ -76,6 +77,7 @@ public static class CompletionCatalog
         ["addressing"] = "位址從 0 或 1 起算：zero_based（預設）、one_based",
         ["write_mode"] = "寫入功能碼：auto（單一暫存器用 FC06）、fc16（一律 FC16）",
         ["wait_every"] = "wait 的預設輪詢週期，例如 option wait_every = 50ms",
+        ["ascii_order"] = ":ascii 每個暫存器內的字元順序：AB（預設）、BA",
     };
 
     /// <summary>option key → 可用的值與說明（wait_every 的值是時間，沒有清單）。</summary>
@@ -98,6 +100,11 @@ public static class CompletionCatalog
             [
                 ("auto", "單一暫存器用 FC06、單一 coil 用 FC05（預設）"),
                 ("fc16", "暫存器一律用 FC16（裝置只支援 FC16 時）"),
+            ],
+            ["ascii_order"] =
+            [
+                ("AB", "高位元組是第一個字元：\"AB\" 存成 0x4142（預設）"),
+                ("BA", "低位元組是第一個字元：\"AB\" 存成 0x4241"),
             ],
         };
 

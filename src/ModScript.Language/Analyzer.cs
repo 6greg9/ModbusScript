@@ -15,6 +15,7 @@ public sealed class Analyzer
         ["byteorder"] = ["ABCD", "CDAB", "BADC", "DCBA"],
         ["addressing"] = ["zero_based", "one_based"],
         ["write_mode"] = ["auto", "fc16"],
+        ["ascii_order"] = ["AB", "BA"],
     };
 
     /// <summary>catch 區塊內的唯讀錯誤變數（D-044）。</summary>
@@ -344,7 +345,7 @@ public sealed class Analyzer
         if (!OptionValues.TryGetValue(o.Key, out var values))
         {
             Error(DiagnosticCodes.InvalidOption,
-                $"未知的 option '{o.Key}'（可用：byteorder, addressing, write_mode, wait_every）", o.KeySpan);
+                $"未知的 option '{o.Key}'（可用：byteorder, addressing, write_mode, wait_every, ascii_order）", o.KeySpan);
             return;
         }
         if (o.Name is null || !values.Contains(o.Name))
@@ -497,6 +498,7 @@ public sealed class Analyzer
             case ArrayExpr: return StaticType.Array;
             case VarExpr v: return Lookup(v.Name)?.Type ?? StaticType.Unknown;
             case RegRef r:
+                if (r.Type == DataType.Ascii) return StaticType.String;   // 範圍也是一個字串（D-047）
                 if (r.IsRange) return StaticType.Array;
                 if (r.Space.IsBitSpace()) return StaticType.Bool;
                 if (r.Bit is not null) return StaticType.Int;

@@ -144,4 +144,60 @@ public static class RegisterCodec
 
     public static Value Decode(ReadOnlySpan<ushort> regs, DataType type, ByteOrder order) =>
         type.IsFloat() ? new FloatValue(DecodeFloat(regs, type, order)) : new IntValue(DecodeInt(regs, type, order));
+
+    // ───────────── ASCII（D-047） ─────────────
+
+    /// <summary>暫存器 → 位元組：預設高位元組是第一個字元（AB），<paramref name="lowFirst"/> 時低位元組在前（BA）。</summary>
+    private static byte[] AsciiBytes(ReadOnlySpan<ushort> regs, bool lowFirst)
+    {
+        var bytes = new byte[regs.Length * 2];
+        for (int i = 0; i < regs.Length; i++)
+        {
+            byte hi = (byte)(regs[i] >> 8), lo = (byte)regs[i];
+            bytes[2 * i] = lowFirst ? lo : hi;
+            bytes[2 * i + 1] = lowFirst ? hi : lo;
+        }
+        return bytes;
+    }
+
+    /// <summary>
+    /// 暫存器 → 字串：遇到第一個 0x00 結束，去掉尾端空白；不可列印的位元組（0x01–0x1F、0x7F–0xFF）寫成 \xNN。
+    /// </summary>
+    public static string DecodeAscii(ReadOnlySpan<ushort> regs, bool lowFirst)
+    {
+        var sb = new System.Text.StringBuilder();
+        foreach (var b in AsciiBytes(regs, lowFirst))
+        {
+            if (b == 0) break;
+            if (b is >= 0x20 and <= 0x7E) sb.Append((char)b);
+            else sb.Append("\\x").Append(b.ToString("X2", CultureInfo.InvariantCulture));
+        }
+        return sb.ToString().TrimEnd(' ');
+    }
+
+    /// <summary>
+    /// 字串 → <paramref name="registerCount"/> 個暫存器：只接受可列印 ASCII（0x20–0x7E），
+    /// 比範圍長或有其他字元時丟 <see cref="ArgumentOutOfRangeException"/>（不截斷）；不足的部分補 0x00。
+    /// </summary>
+    public static ushort[] EncodeAscii(string text, int registerCount, bool lowFirst)
+    {
+        int capacity = registerCount * 2;
+        foreach (var c in text)
+        {
+            if (c is < (char)0x20 or > (char)0x7E)
+                throw new ArgumentOutOfRangeException(nameof(text), text,
+                    $"ascii 只能寫入可列印的 ASCII 字元，\"{text}\" 含有 {(c < 0x80 ? $"控制字元 0x{(int)c:X2}" : $"'{c}'")}");
+        }
+        if (text.Length > capacity)
+            throw new ArgumentOutOfRangeException(nameof(text), text,
+                $"字串有 {text.Length} 個字元，超過範圍可放的 {capacity} 個（{registerCount} 個暫存器）");
+        var regs = new ushort[registerCount];
+        for (int i = 0; i < registerCount; i++)
+        {
+            byte first = 2 * i < text.Length ? (byte)text[2 * i] : (byte)0;
+            byte second = 2 * i + 1 < text.Length ? (byte)text[2 * i + 1] : (byte)0;
+            regs[i] = lowFirst ? (ushort)((second << 8) | first) : (ushort)((first << 8) | second);
+        }
+        return regs;
+    }
 }

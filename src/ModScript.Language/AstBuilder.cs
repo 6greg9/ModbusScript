@@ -220,7 +220,7 @@ internal sealed class AstBuilder
             ? d.GetText() switch
             {
                 "u16" => DataType.U16, "i16" => DataType.I16, "u32" => DataType.U32,
-                "i32" => DataType.I32, "f32" => DataType.F32, _ => DataType.F64,
+                "i32" => DataType.I32, "f32" => DataType.F32, "ascii" => DataType.Ascii, _ => DataType.F64,
             }
             : null;
         return new RegRef(space, index, end, bit, bitSpan, type, SpanOf(c));

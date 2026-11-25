@@ -76,6 +76,7 @@ public sealed class Interpreter
     private IModbusTransport? _transport;
     private byte _unit = 1;
     private ByteOrder _byteOrder = ByteOrder.ABCD;
+    private bool _asciiLowFirst;   // option ascii_order = BA（D-047）
     private bool _oneBased;
     private bool _forceFc16;
     private TimeSpan _waitEvery = TimeSpan.FromMilliseconds(100);
@@ -380,6 +381,7 @@ public sealed class Interpreter
         switch (o.Key)
         {
             case "byteorder" when Enum.TryParse<ByteOrder>(o.Name, out var bo): _byteOrder = bo; break;
+            case "ascii_order" when o.Name is "AB" or "BA": _asciiLowFirst = o.Name == "BA"; break;
             case "addressing" when o.Name is "zero_based" or "one_based": _oneBased = o.Name == "one_based"; break;
             case "write_mode" when o.Name is "auto" or "fc16": _forceFc16 = o.Name == "fc16"; break;
             case "wait_every" when o.Literal is DurationLiteral d: _waitEvery = d.Value; break;
@@ -726,6 +728,7 @@ public sealed class Interpreter
         if (regs.Length < a.Count) throw ShortResponse(r);
         if (r.Bit is { } bit) return new IntValue((regs[0] >> bit) & 1);
         var type = r.EffectiveType;
+        if (type == DataType.Ascii) return new StringValue(RegisterCodec.DecodeAscii(regs.AsSpan(0, a.Count), _asciiLowFirst));
         if (!r.IsRange) return RegisterCodec.Decode(regs, type, _byteOrder);
         var n = type.RegisterCount();
         var items = new Value[a.Elements];
@@ -773,7 +776,17 @@ public sealed class Interpreter
 
         var type = r.EffectiveType;
         ushort[] regs;
-        if (r.IsRange)
+        if (type == DataType.Ascii)
+        {
+            if (v is not StringValue s)
+                throw ScriptFailureException.At(r.Span, RuntimeCodes.TypeError, $"ascii 只能寫入字串，這裡是{v.TypeName} {v}");
+            try { regs = RegisterCodec.EncodeAscii(s.V, a.Count, _asciiLowFirst); }
+            catch (ArgumentOutOfRangeException ex)
+            {
+                throw ScriptFailureException.At(r.Span, RuntimeCodes.ValueOutOfRange, FirstLine(ex.Message));
+            }
+        }
+        else if (r.IsRange)
         {
             var arr = RequireArray(v, a.Elements, r);
             regs = arr.Items.SelectMany(x => EncodeChecked(x, type, r)).ToArray();

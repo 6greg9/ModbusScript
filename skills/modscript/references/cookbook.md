@@ -181,6 +181,18 @@ repeat 3 as n {
 }
 ```
 
+## 讀取型號字串並比對（ASCII）
+
+每個暫存器放 2 個字元。讀出來亂掉（例如 `BAC21`）時改 `option ascii_order = BA`；出現一串 `\xNN` 表示不是 ASCII（可能是 Big5 中文）。
+
+```mbs
+connect tcp "192.168.1.10:502"
+
+let model = hr[100..104]:ascii
+log "型號 {model}"
+expect model == "ABC12" else fail "型號不符：{model}"
+```
+
 ## 32 位元 / 浮點數與 byteorder
 
 ```mbs

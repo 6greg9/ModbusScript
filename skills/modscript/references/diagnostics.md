@@ -12,7 +12,7 @@
 | MS1001 | Error | 語法錯誤 | 見下方「常見語法錯誤」 |
 | MS1101 | Error | 使用未宣告的變數 | 先 `let`；注意變數是區塊範圍，在 `if`/迴圈內宣告的變數出了區塊就沒了 → 改到外層先宣告 |
 | MS1102 | Error | 寫入唯讀空間 `di`、`ir` | 寫入要用 `coil` 或 `hr`；確認暫存器表上的位址空間 |
-| MS1103 | Error | `coil`/`di` 用了 `.bit` 或 `:type` | coil/di 本身就是單一 bit；拿掉修飾 |
+| MS1103 | Error | `coil`/`di` 用了 `.bit` 或 `:type`（含 `:ascii`） | coil/di 本身就是單一 bit；拿掉修飾 |
 | MS1104 | Error | bit 索引不在 0–15 | 32 位元的 bit 16–31 要讀 `hr[n+1].k`（依 byteorder 判斷哪個暫存器是高字） |
 | MS1105 | Error | 範圍 `a > b`、位址超出 0–65535（one_based 為 1–65536）、或超過協定上限 | 讀 coil/di ≤ 2000、讀暫存器 ≤ 125、寫 coil ≤ 1968、寫暫存器 ≤ 123；超過就拆成多行 |
 | MS1106 | Error | 範圍長度不是型別暫存器數的整數倍 | `hr[0..3]:f32`（4 個暫存器 = 2 個 f32）；`hr[0..2]:f32` 不行 |
@@ -22,7 +22,7 @@
 | MS1110 | Error | 未知的 option key 或值 | 見 language.md 第 6 節；`wait_every` 的值要是時間 |
 | MS1111 | Error | finally 內使用 `loop`、`while`、沒有 timeout 的 `wait`、`retry` | finally 有 5 秒上限：用 `repeat` 或加 `timeout`；finally 內的 `try` 可以用，但不能 `retry` |
 | MS1112 | Error | `connect` 選項錯誤：未知 key（TCP 不能用 baud/parity/stopbits）、重複、值不合法、TCP 位址格式錯 | unit 1–247、parity `N`/`E`/`O`、stopbits 1/2、`"host:port"` |
-| MS1113 | Error | `.bit` 和範圍或 `:type` 一起用 | `hr[0].3` 只能單獨使用 |
+| MS1113 | Error | `.bit` 和範圍或 `:type`（含 `:ascii`）一起用 | `hr[0].3` 只能單獨使用 |
 | MS1114 | Error | 在 `catch` 內用 `let` 指定 `error_kind`、`error_code`、`error_message`、`error_line` | 它們是唯讀的；要保存就 `let` 到別的名稱 |
 | MS1115 | Error | `catch` 的類別錯誤：未知的類別、同一個 `try` 中重複的類別、不指定類別的 `catch` 不是最後一個 | 類別只有 `fail` `check` `modbus` `comm` `script` `internal`；兜底的 `catch {` 放最後 |
 | MS1116 | Error | `retry` 不在 `catch` 區塊內 | `retry` 只能寫在 `catch` 裡；要重跑迴圈用 `loop` |
@@ -64,8 +64,8 @@
 | MS3102 | `comm` | Modbus 逾時（裝置沒回應；拔線通常也是這個） | unit id、連線參數（baud/parity）、timeout、裝置是否在線。連線保留，下一筆交易前清空接收緩衝區 |
 | MS3103 | `comm` | 連線錯誤（連不上、斷線、回應長度不足） | IP / port / COM 埠、防火牆、裝置是否在線。發生後連線立即關閉，要重新 `connect` |
 | MS3104 | `comm` | 還沒 connect（或連線已因 MS3103 關閉）就讀寫 | 先 `connect` |
-| MS3201 | `script` | 型別錯誤（例如 Bool 做算術、Float 寫進整數暫存器、條件是 Float、字串用 `==` `!=` 以外的運算） | 依訊息修正；整數暫存器寫整數 |
-| MS3202 | `script` | 值超出範圍（寫入 u16 的 70000、coil 寫 2、陣列長度不符、`repeat` 負數、unit 超出 1–247） | 不會截斷；自己先轉換或檢查 |
+| MS3201 | `script` | 型別錯誤（例如 Bool 做算術、Float 寫進整數暫存器、條件是 Float、字串用 `==` `!=` 以外的運算、數值寫進 `:ascii`） | 依訊息修正；整數暫存器寫整數 |
+| MS3202 | `script` | 值超出範圍（寫入 u16 的 70000、coil 寫 2、陣列長度不符、`repeat` 負數、unit 超出 1–247、`:ascii` 寫入的字串比範圍長或含非 ASCII 字元） | 不會截斷；自己先轉換或檢查；`:ascii` 加大範圍或縮短字串 |
 | MS3203 | `script` | 整數溢位或除以 0 | |
 | MS3204 | `script` | 位址錯誤（執行時才算出的位址超出範圍、範圍反向） | |
 | MS3205 | `script` | 寫入唯讀空間 | |

@@ -106,7 +106,7 @@ public class CompletionUiTests
         try
         {
             Type(editor, "option ");
-            Assert.Equal(new[] { "byteorder", "addressing", "write_mode", "wait_every" }, Shown(editor));
+            Assert.Equal(new[] { "byteorder", "addressing", "write_mode", "wait_every", "ascii_order" }, Shown(editor));
             Type(editor, "byteorder");
             Assert.Null(editor.CompletionPopup);                // 已經打完
             Type(editor, " = ");
@@ -129,7 +129,7 @@ public class CompletionUiTests
         try
         {
             Type(editor, "let t = hr[4]:");
-            Assert.Equal(new[] { "u16", "i16", "u32", "i32", "f32", "f64" }, Shown(editor));
+            Assert.Equal(new[] { "u16", "i16", "u32", "i32", "f32", "f64", "ascii" }, Shown(editor));
             Type(editor, "f");
             Assert.True(Press(editor, Key.Tab));
             await Pump();

@@ -39,7 +39,7 @@ finally {
 | 名稱 | `[a-zA-Z_][a-zA-Z_0-9]*`，區分大小寫；不能用關鍵字 |
 
 **保留字**（不能當變數名）：
-`connect tcp rtu unit timeout option let wait every else fail delay expect log if repeat as while loop break try catch retry finally not and or coil di hr ir u16 i16 u32 i32 f32 f64 ON OFF true false`
+`connect tcp rtu unit timeout option let wait every else fail delay expect log if repeat as while loop break try catch retry finally not and or coil di hr ir u16 i16 u32 i32 f32 f64 ascii ON OFF true false`
 
 > `baud`、`parity`、`stopbits`、option 的 key、`catch` 的類別名稱（`comm`、`check` 等）不是保留字。
 
@@ -83,7 +83,7 @@ loop { delay 1s }
 |---|---|---|
 | `[a..b]` | 範圍（含 a 與 b），讀出陣列、寫入陣列 | `a ≤ b` |
 | `.k` | 暫存器的第 k 個 bit，讀出 Int 0/1 | 只能用在 `hr`、`ir`；k 必須是 0–15 的**整數字面值**；不能和範圍或 `:type` 並用 |
-| `:type` | `u16`（預設）`i16` `u32` `i32` `f32` `f64` | 只能用在 `hr`、`ir` |
+| `:type` | `u16`（預設）`i16` `u32` `i32` `f32` `f64` `ascii` | 只能用在 `hr`、`ir` |
 
 | 型別 | 暫存器數 | 讀出 | 寫入允許值 |
 |---|---|---|---|
@@ -93,6 +93,7 @@ loop { delay 1s }
 | `i32` | 2 | Int | Int -2147483648–2147483647 |
 | `f32` | 2 | Float | Int 或 Float（|值| ≤ 3.4e38） |
 | `f64` | 4 | Float | Int 或 Float |
+| `ascii` | 每個 2 個字元 | String（範圍也是**一個**字串） | String（只限可列印 ASCII） |
 
 - 範圍加型別：`hr[0..3]:f32` 是 2 個 f32（4 個暫存器）；範圍長度必須是型別暫存器數的整數倍。
 - 一次存取上限（協定限制）：讀 coil/di 2000 點、讀暫存器 125 個、寫 coil 1968 點、寫暫存器 123 個。
@@ -113,6 +114,26 @@ let running = hr[50].3 == 1
 let temps = ir[0..3]:f32              // 陣列 [Float, Float]
 log "{running} {temps}"
 ```
+
+### ASCII 字串（`:ascii`）
+
+型號、序號、配方名稱這類文字，用 `:ascii` 把一段暫存器讀寫成字串。每個暫存器放 2 個字元。
+
+```mbs
+connect tcp "127.0.0.1"
+let model = hr[100..104]:ascii        // 5 個暫存器，最多 10 個字元
+log "型號 {model}"
+if model == "ABC12" {
+    log "符合"
+}
+hr[200..204]:ascii = "OK"             // 不足的部分補 0x00
+```
+
+- 讀取：依 `option ascii_order` 排列位元組，遇到第一個 `0x00` 就結束，再去掉尾端空白（前面、中間的空白保留）。不可列印的位元組（`0x01`–`0x1F`、`0x7F`–`0xFF`，例如 Big5 中文）寫成 `\xNN`。
+- 寫入：值必須是字串；只接受可列印 ASCII（`0x20`–`0x7E`）；比範圍長會**失敗**（MS3202，不截斷），不足補 `0x00`。
+- `option ascii_order = AB`（預設）：高位元組是第一個字元，`"AB"` 存成 `0x4142`；`BA`：低位元組在前，`"AB"` 存成 `0x4241`。和 `byteorder`（數值用）無關。
+- 讀出來的字串和其他字串一樣，只能用在 `log`、`fail`、插值與 `==` / `!=`（區分大小寫）。
+- 只支援 ASCII；中文（Big5、UTF-8）目前讀不了，會顯示成一串 `\xNN`。
 
 ### 1-based 位址與 Modicon 編號
 
@@ -239,6 +260,7 @@ log "{n}"
 | `byteorder` | `ABCD` `CDAB` `BADC` `DCBA` | `ABCD` | 32/64 位元型別的順序 |
 | `addressing` | `zero_based` `one_based` | `zero_based` | 位址編號 |
 | `write_mode` | `auto` `fc16` | `auto` | `fc16`：單一暫存器寫入也用 FC16（有些裝置不支援 FC06） |
+| `ascii_order` | `AB` `BA` | `AB` | `:ascii` 每個暫存器內的字元順序（見第 3 節） |
 | `wait_every` | 時間 | `100ms` | `wait` 預設輪詢週期 |
 
 option 從該行起生效，影響後面所有陳述句。

@@ -77,7 +77,8 @@ dotnet run --project src/ModScript.Ui
 - 打字時即時靜態檢查（波浪底線 + 「問題」分頁）。
 - 自動完成：打字時依位置列出關鍵字、變數、型別、`catch` 類別、option 值等，附說明；Tab 確認、Esc 關閉，Ctrl+Space 手動叫出。
 - 勾選「模擬裝置」可以在沒有 PLC 時用記憶體內的假裝置試跑。
-- 深色模式：工具列右側切換「跟隨系統 / 淺色 / 深色」，選擇會記在 `%AppData%\ModScript\settings.json`。
+- 深色模式：工具列右側切換「跟隨系統 / 淺色 / 深色」，選擇會記在執行檔旁的 `settings.json`。
+- log 檔：勾選「寫入 log」（預設開啟）時，每次執行把輸出寫進執行檔旁 `logs\` 的檔案（10 MB 或跨日換新檔，保留 30 天）；「含封包」另外寫 TX/RX。輸出面板的「匯出」可以把目前的內容存成檔案。CLI 用 `--log`、`--log=路徑`、`--log-trace`。
 
 ![wait 等待中](docs/images/gui-wait.png)
 

@@ -86,4 +86,16 @@ public sealed class OutputLog
     }
 
     public static string Describe(Diagnostic? d) => d is null ? "" : $"{d.Code} {d.Message}";
+
+    /// <summary>匯出用的文字：每筆一行（時間、行號、訊息），CRLF。</summary>
+    public string ToText()
+    {
+        var sb = new System.Text.StringBuilder();
+        foreach (var e in Entries)
+        {
+            sb.Append(e.TimeText).Append("  ").Append(e.LineText.PadRight(6)).Append(e.Message.Replace("\n", "\r\n" + new string(' ', e.TimeText.Length + 8)));
+            sb.Append("\r\n");
+        }
+        return sb.ToString();
+    }
 }

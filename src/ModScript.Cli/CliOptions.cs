@@ -10,13 +10,23 @@ namespace ModScript.Cli;
 /// <summary>命令列選項。</summary>
 public sealed record CliOptions(string Path, bool Trace, bool Json, bool Simulate, IReadOnlyList<SimPreset> Presets)
 {
+    /// <summary>寫入 log 檔（--log、--log=路徑、--log-trace，D-046）。</summary>
+    public bool Log { get; init; }
+
+    /// <summary>--log=路徑：檔案（*.log）或資料夾；null 為執行檔目錄下的 logs\。</summary>
+    public string? LogPath { get; init; }
+
+    /// <summary>--log-trace：log 檔包含封包。</summary>
+    public bool LogTrace { get; init; }
+
     public static bool TryParse(string command, List<string> args, out CliOptions options, out string? error)
     {
         options = null!;
         error = null;
         if (command is not ("check" or "run")) { error = $"未知的命令：{command}"; return false; }
 
-        bool trace = false, json = false, sim = false;
+        bool trace = false, json = false, sim = false, log = false, logTrace = false;
+        string? logPath = null;
         var presets = new List<SimPreset>();
         string? path = null;
         for (int i = 0; i < args.Count; i++)
@@ -24,6 +34,13 @@ public sealed record CliOptions(string Path, bool Trace, bool Json, bool Simulat
             var a = args[i];
             switch (a)
             {
+                case "--log": log = true; break;
+                case "--log-trace": log = true; logTrace = true; break;
+                case var _ when a.StartsWith("--log=", StringComparison.Ordinal):
+                    logPath = a["--log=".Length..].Trim('"');
+                    if (logPath.Length == 0) { error = "--log= 後面要接檔案或資料夾，例如 --log=D:\\logs"; return false; }
+                    log = true;
+                    break;
                 case "--trace": trace = true; break;
                 case "--json": json = true; break;
                 case "--sim": sim = true; break;
@@ -40,11 +57,11 @@ public sealed record CliOptions(string Path, bool Trace, bool Json, bool Simulat
             }
         }
         if (path is null) { error = "缺少 script 檔路徑"; return false; }
-        if (command == "check" && (trace || sim || presets.Count > 0)) { error = "--trace、--sim、--set 只能用在 run"; return false; }
+        if (command == "check" && (trace || sim || presets.Count > 0 || log)) { error = "--trace、--sim、--set、--log 只能用在 run"; return false; }
         if (command == "run" && json) { error = "--json 只能用在 check"; return false; }
         if (presets.Count > 0 && !sim) { error = "--set 需要搭配 --sim"; return false; }
 
-        options = new CliOptions(path, trace, json, sim, presets);
+        options = new CliOptions(path, trace, json, sim, presets) { Log = log, LogPath = logPath, LogTrace = logTrace };
         return true;
     }
 }

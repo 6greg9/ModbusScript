@@ -235,7 +235,7 @@ TextDocument 不是視覺元件，放在 ViewModel 可以用 `TextAnchor` 讓斷
 - 色彩分成 `Themes/Colors.Light.xaml` 與 `Themes/Colors.Dark.xaml`（key 必須相同，有測試檢查），放在 `Application.Resources.MergedDictionaries[0]`；樣式（`Theme.xaml`）與畫面一律以 `DynamicResource` 參照，切換時即時更新。
 - WPF 預設的 CheckBox、ScrollBar、ScrollViewer 角落、ToolTip、TabControl 會畫出系統淺色，所以補上自訂樣式；沒有改用 .NET 9+ 的 Fluent `ThemeMode`（仍屬實驗性 API，且會改變既有控制項的尺寸與外觀）。
 - 編輯器（AvalonEdit）不吃 WPF 資源：`EditorPalette` 有淺色 / 深色兩組（背景、行號、選取、行狀態、徽章、波浪線），xshd 的顏色寫成 `$Name$` 佔位，載入時代入該主題的顏色。`ScriptEditor.IsDark` 繫結到 `MainViewModel.IsDarkTheme`。
-- 主題偏好（跟隨系統 / 淺色 / 深色）由 Core 的 `IAppSettingsService` 存到 `%AppData%\ModScript\settings.json`；檔案損毀或無法寫入時使用預設值，不影響程式。
+- 主題偏好（跟隨系統 / 淺色 / 深色）由 Core 的 `IAppSettingsService` 存到 `settings.json`（D-046 起放在執行檔目錄，原本是 `%AppData%\ModScript\`）；檔案損毀或無法寫入時使用預設值，不影響程式。
 - 「跟隨系統」讀取 `HKCU\...\Themes\Personalize\AppsUseLightTheme`，並監聽 `SystemEvents.UserPreferenceChanged`，Windows 切換主題時即時跟著換。
 - 標題列以 `DwmSetWindowAttribute(DWMWA_USE_IMMERSIVE_DARK_MODE)` 切換深色。
 - snapshot 模式加上 `--theme light|dark|system`，且使用暫存的設定檔，不會改到使用者的偏好。
@@ -465,3 +465,64 @@ SPEC 沒有自動完成；依使用者要求加在 GUI 編輯器。目的：打�
 - 檔案：`tests/ModScript.Language.Tests/CompletionTests.cs`、`tests/ModScript.Ui.Tests/CompletionUiTests.cs`。
 
 不做：範本、行內灰字建議、依使用頻率排序、hover 說明、函式簽章提示。
+
+## 執行紀錄
+
+**D-046 log 寫入檔案；設定檔放在執行檔旁**
+GUI 的輸出面板只存在記憶體（最多 10,000 筆，關閉就沒了），CLI 只印到 stdout；用 `try` / `retry` 長時間監看時無法事後查紀錄。依使用者要求，執行時把紀錄寫進檔案。
+
+由 GUI / CLI 寫檔，**不新增語法**：路徑寫在 script 裡會跟著檔案搬到別台電腦，語言也不必處理檔案 I/O；同一支 script 不改就能決定要不要寫、寫到哪裡。
+
+內容：每次執行一個檔，一行一筆，絕對時間 + 等級 + 行號（`RunLogFormatter`）。
+
+```
+2026-11-25 14:15:11.000  INFO   開始執行 showcase（模擬裝置）
+2026-11-25 14:15:11.237  LOG    L27  陣列 [1, 2, 3, 4]，f32 3.14 …
+2026-11-25 14:15:12.410  WARN   L76  已攔截（第 78 行的 catch，類別 check）：MS3002 急停未解除
+2026-11-25 14:15:15.902  ERROR  L65  失敗（4.902 s）：MS3002 設定值沒有寫進去
+2026-11-25 14:15:15.909  INFO   finally 完成（7 ms）
+```
+
+- 預設寫入：`log` 訊息、開始 / 結束（附總時間；超過 1 小時寫成 `h:mm:ss`）、被攔截的錯誤（D-044）、失敗原因、finally 結果，和 GUI 輸出面板相同。
+- 「含封包」（GUI）/ `--log-trace`（CLI）：另外寫 `TRACE` 行：`TX` / `RX`、`WAIT #n`、`RETRY #n`。預設不寫（`wait` 輪詢一天會有幾十萬筆）。
+- 事件佇列滿了只會丟封包與輪詢事件（D-020），`LogEmitted` 不會被丟；GUI 在讀事件的背景迴圈寫檔（原始事件，不經 30 Hz 批次），所以檔案是完整的，不受 GUI 的 10,000 筆上限影響。
+- 訊息內的換行：續行縮排對齊訊息開頭。UTF-8（無 BOM），換行 CRLF。
+
+位置（使用者決定：**不依賴 Windows 環境變數**）：
+
+- log：**執行檔所在目錄下的 `logs\`**（`AppContext.BaseDirectory`）。檔名 `<script 名稱>_<yyyyMMdd-HHmmss>.log`，未存檔的新 script 用 `untitled`，檔名不合法的字元換成 `_`，同一秒已有檔案時加 `_2`、`_3`。
+- 設定檔 `settings.json` 也改放在執行檔目錄（原本在 `%AppData%\ModScript\`，見 D-040）。舊位置的設定不搬移，第一次執行新版時偏好回到預設值。
+- 執行檔放在沒有寫入權限的位置（例如 `C:\Program Files`）時：log 照「寫檔失敗」處理；設定檔照 D-040 的規則（寫不進去不影響程式，只是偏好不會被記住）。
+- 用 `dotnet run` 開發時，執行檔目錄是 `bin\Debug\…`，log 與設定檔都在那裡（`bin\` 不提交）。
+
+分檔與保留：
+
+- 超過 **10 MB** 或跨過午夜就換新檔（NLog `ArchiveAboveSize`、`ArchiveEvery = Day`），新檔是同名加序號（例如 `x_20261125-141511_01.log`）。
+- 保留 **30 天**：每次開始執行時刪除資料夾中最後修改超過 30 天的 log 檔（`RunLogWriter.DeleteExpired`）。NLog 的 `MaxArchiveDays` 只管同一個檔名分出來的檔，涵蓋不了「每次執行一個檔名」，所以自己清。**只刪符合 ModScript 檔名規則**（`名稱_yyyyMMdd-HHmmss[_n].log`）的檔，資料夾裡其他 `.log` 不動；有測試確認 NLog 分出來的檔名也符合這個規則。
+
+實作（`src/ModScript.Runtime/Logging/`）：
+
+- 使用 **NLog 6**（使用者指定）：分檔、檔案開著時的寫入與 flush 用現成的功能。NLog 的參考加在 `ModScript.Runtime`（沒有另開專案），GUI 與 CLI 共用同一套格式與設定。
+- 每次執行一個獨立的 `LogFactory`，以程式碼設定（不用 `NLog.config`、不用全域 `LogManager`）：GUI、CLI、並行的測試互不影響，使用者不需要編輯設定檔。
+- 每筆 flush（`AutoFlush`、`KeepFileOpen`），程式當掉或斷電時最後幾筆不會遺失。寫入用沒有參數的 `LogEventInfo`，訊息裡的 `{}` 不會被 NLog 當成 message template。
+- 寫檔失敗：NLog 會吞掉寫檔例外（script 不受影響），所以 `RunLogWriter.Create` 先建立資料夾並試寫，寫不進去就丟 `IOException`（訊息含路徑），由 GUI / CLI 提醒。執行中途才發生的錯誤（例如磁碟滿）由 NLog 吞掉，不另外提醒。
+
+GUI：
+
+- 工具列「寫入 log」（預設勾選）、「含封包」（只在閒置且有寫 log 時可以改）、「log 資料夾」按鈕（在檔案總管開啟，資料夾不存在就先建立）。前兩個選擇記在 `settings.json`。
+- 開始執行時輸出面板顯示「log 檔：路徑」；寫不進去時顯示一筆 Warning（原因、script 照常執行、建議把程式放到可以寫入的資料夾或取消勾選），每次執行只提醒一次。
+- 輸出面板加「匯出」：把目前畫面上的內容存成檔案（時間、行號、訊息，CRLF）。
+- snapshot 模式（D-038）不寫 log。
+
+CLI（`modscript run`）：
+
+- `--log`：寫到執行檔目錄下的 `logs\`；`--log=<檔案或資料夾>` 指定位置（以 `.log` 結尾視為檔案，會附加在後面、仍會分檔；否則視為資料夾）；`--log-trace` 含封包（隱含 `--log`）。不加就不寫（stdout 本來就能導到檔案）。
+- 用 `--log=路徑` 而不是 `--log 路徑`：`run` 的 script 路徑也是位置參數，分開寫會分不出哪個是 log 路徑。
+- stderr 顯示「（log 寫入 路徑）」。寫不進去時不執行，結束代碼 4（D-027）；`check` 用 `--log`、`--log=` 沒有路徑也是 4。
+
+測試：
+
+- `tests/ModScript.Runtime.Tests/RunLogTests.cs`：每種事件的格式、多行訊息、檔名與同秒不覆蓋、UTF-8 無 BOM 與 CRLF、`{}` 原樣寫出、指定檔案時附加、超過大小分檔且每一行都在、舊檔清理只刪過期的 ModScript 檔、寫不進去丟 `IOException`、CLI 的 `--log=` / `--log-trace` / 結束代碼 4。
+- `tests/ModScript.Ui.Tests/RunLogUiTests.cs`：run service 寫檔與回報路徑、寫不進去照常執行、設定讀入與保存（讀入時不回寫）、輸出面板顯示 log 檔、匯出、開啟資料夾、關閉時不產生檔案、設定檔位置與舊設定檔的預設值。
+
+不做：寫入 Windows 事件記錄、遠端 log 伺服器、JSON 格式（之後有需要再加 NLog 的 JSON layout）。

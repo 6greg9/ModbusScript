@@ -9,6 +9,12 @@ public enum AppThemeMode { System, Light, Dark }
 public sealed record AppSettings
 {
     public AppThemeMode Theme { get; init; } = AppThemeMode.System;
+
+    /// <summary>執行時寫入 log 檔（D-046，預設開啟）。</summary>
+    public bool WriteLogFile { get; init; } = true;
+
+    /// <summary>log 檔包含封包與 wait 輪詢（預設關閉）。</summary>
+    public bool LogIncludesPackets { get; init; }
 }
 
 public interface IAppSettingsService
@@ -18,7 +24,7 @@ public interface IAppSettingsService
 }
 
 /// <summary>
-/// 讀寫 %AppData%\ModScript\settings.json。檔案不存在或損毀時使用預設值，
+/// 讀寫執行檔目錄下的 settings.json（不依賴 Windows 環境變數，見 D-046）。檔案不存在或損毀時使用預設值，
 /// 寫入失敗不影響程式（偏好只是方便，不是必要狀態）。
 /// </summary>
 public sealed class AppSettingsService : IAppSettingsService
@@ -34,9 +40,12 @@ public sealed class AppSettingsService : IAppSettingsService
 
     public AppSettingsService(string? path = null)
     {
-        _path = path ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ModScript", "settings.json");
+        _path = path ?? DefaultPath;
         Current = Load();
     }
+
+    /// <summary>執行檔目錄下的 settings.json。</summary>
+    public static string DefaultPath => Path.Combine(AppContext.BaseDirectory, "settings.json");
 
     public AppSettings Current { get; private set; }
 

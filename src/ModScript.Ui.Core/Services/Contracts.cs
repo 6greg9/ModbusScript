@@ -1,5 +1,6 @@
 using ModScript.Language;
 using ModScript.Runtime;
+using ModScript.Runtime.Logging;
 using ModScript.Runtime.Transport;
 
 namespace ModScript.Ui.Core.Services;
@@ -14,10 +15,17 @@ public sealed record RunRequest(
     string Source,
     bool StartPaused = false,
     IReadOnlyCollection<int>? Breakpoints = null,
-    TransportMode Transport = TransportMode.Device);
+    TransportMode Transport = TransportMode.Device,
+    RunLogRequest? Log = null);
 
-/// <summary>Start 的結果：靜態檢查有錯時 Started = false，診斷在 Compilation 內。</summary>
-public sealed record RunStartResult(bool Started, ParseResult Compilation);
+/// <summary>這次執行要寫 log 檔（D-046）。ScriptName 用在檔名與第一行。</summary>
+public sealed record RunLogRequest(RunLogSettings Settings, string ScriptName);
+
+/// <summary>
+/// Start 的結果：靜態檢查有錯時 Started = false，診斷在 Compilation 內。
+/// 有要求寫 log 時，LogFile 為這次的檔案；寫不進去時 LogError 為原因（script 照常執行）。
+/// </summary>
+public sealed record RunStartResult(bool Started, ParseResult Compilation, string? LogFile = null, string? LogError = null);
 
 /// <summary>
 /// 執行 script 的業務邏輯：編譯、建立 Interpreter / ExecutionControl、把事件節流成批次、維護 RunState。

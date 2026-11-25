@@ -15,4 +15,10 @@ public interface IDialogService
     SaveChoice AskSaveChanges(string documentName);
     bool Confirm(string message);
     void ShowError(string message);
+
+    /// <summary>選擇匯出輸出的檔案（.log / .txt）。</summary>
+    string? PickExportFile(string defaultFileName);
+
+    /// <summary>在檔案總管開啟資料夾。</summary>
+    void OpenFolder(string path);
 }

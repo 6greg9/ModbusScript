@@ -22,7 +22,7 @@ dotnet build src/ModScript.Cli -c Release
 
 ```text
 modscript check <script.mbs> [--json]
-modscript run   <script.mbs> [--trace] [--sim [--set 位址=值]...]
+modscript run   <script.mbs> [--trace] [--sim [--set 位址=值]...] [--log | --log=路徑] [--log-trace]
 modscript fmt   <script.mbs>... [--write | --check]
 ```
 
@@ -34,6 +34,9 @@ modscript fmt   <script.mbs>... [--write | --check]
 | `--trace` | 印出每一行與 TX/RX 封包 |
 | `--sim` | 使用記憶體內的模擬裝置，**不連線到真實設備**；所有位址初始為 0 / OFF，寫入會保留 |
 | `--set` | （搭配 `--sim`）設定初始值，可重複：`--set hr[10]=1234`、`--set hr[11]=-2`、`--set hr[12]=0x00FF`、`--set di[5]=ON`、`--set coil[0]=1` |
+| `--log` | （run）把 log、開始 / 結束、被攔截的錯誤、失敗原因寫進執行檔目錄下 `logs\` 的檔案（每次執行一個檔，10 MB 或跨日換新檔，保留 30 天）；stderr 會顯示檔案路徑 |
+| `--log=路徑` | 指定 log 位置：以 `.log` 結尾為檔案（附加在後面），否則為資料夾。必須用 `=` 連接 |
+| `--log-trace` | log 檔另外寫 TX/RX、wait 輪詢與 retry（隱含 `--log`） |
 | `fmt` | 格式化；預設把結果印到 stdout（只能一個檔），不改檔案 |
 | `--write` | （fmt）直接改寫檔案，只有內容有變的才寫 |
 | `--check` | （fmt）只檢查；有檔案需要格式化時結束代碼 1，並在 stderr 列出檔名 |
@@ -48,7 +51,7 @@ modscript fmt   <script.mbs>... [--write | --check]
 | 1 | Failed（執行期錯誤、`fail`、`expect` 不成立、逾時、Modbus 錯誤） |
 | 2 | Stopped（Ctrl+C） |
 | 3 | 靜態檢查有 Error |
-| 4 | 參數錯誤或檔案讀不到 |
+| 4 | 參數錯誤、檔案讀不到，或 `--log` 的位置無法寫入 |
 
 `fmt` 的結束代碼：0 成功（`--check`：全部已格式化）、1 有檔案需要格式化（只在 `--check`）、3 有語法錯誤（該檔不會被改）、4 參數或檔案錯誤。
 

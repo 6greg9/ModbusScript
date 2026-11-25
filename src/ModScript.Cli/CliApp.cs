@@ -3,6 +3,7 @@ using System.Text;
 using ModScript.Language;
 using ModScript.Language.Ast;
 using ModScript.Runtime;
+using ModScript.Runtime.Logging;
 using ModScript.Runtime.Transport;
 
 namespace ModScript.Cli;
@@ -93,10 +94,26 @@ public sealed class CliApp(TextWriter stdout, TextWriter stderr)
                 ? "（模擬裝置：不會連線到真實設備，所有位址初始為 0 / OFF）"
                 : $"（模擬裝置：不會連線到真實設備，預設值 {string.Join(", ", opts.Presets)}）");
         }
-        return await Execute(path, compiled.Script!, lines, opts.Trace, factory);
+        RunLogWriter? log = null;
+        if (opts.Log)
+        {
+            try
+            {
+                log = RunLogWriter.Create(new RunLogSettings { Path = opts.LogPath, Trace = opts.LogTrace },
+                    System.IO.Path.GetFileNameWithoutExtension(path), opts.Simulate);
+            }
+            catch (IOException ex)
+            {
+                stderr.WriteLine(ex.Message);
+                return ExitUsage;
+            }
+            stderr.WriteLine($"（log 寫入 {log.FilePath}）");
+        }
+        using (log) return await Execute(path, compiled.Script!, lines, opts.Trace, factory, log);
     }
 
-    private async Task<int> Execute(string path, Language.Ast.ScriptNode script, string[] lines, bool trace, ITransportFactory factory)
+    private async Task<int> Execute(string path, Language.Ast.ScriptNode script, string[] lines, bool trace, ITransportFactory factory,
+        RunLogWriter? log)
     {
         using var control = new ExecutionControl();
         var interp = new Interpreter(script, factory, control);
@@ -108,6 +125,7 @@ public sealed class CliApp(TextWriter stdout, TextWriter stderr)
             await foreach (var e in interp.Events.ReadAllAsync())
             {
                 printer.Print(e);
+                log?.Write(e);
                 // 被 try 攔截的錯誤以 warning 印到 stderr，不影響結束代碼（D-044）
                 if (e is ErrorCaught c)
                     PrintDiagnostic(path, c.Error with
@@ -239,8 +257,9 @@ public sealed class CliApp(TextWriter stdout, TextWriter stderr)
             用法：
               modscript check <script.mbs> [--json]
                   只做 parse + 靜態檢查；--json 以 JSON 輸出診斷到 stdout
-              modscript run <script.mbs> [--trace] [--sim [--set 位址=值]...]
+              modscript run <script.mbs> [--trace] [--sim [--set 位址=值]...] [--log | --log=路徑] [--log-trace]
                   執行；--trace 顯示行號與封包
+                  --log  寫入 log 檔到執行檔目錄下的 logs\（--log=路徑 指定檔案或資料夾；--log-trace 含封包）
                   --sim  使用記憶體內的模擬裝置（不連線到真實設備）
                   --set  設定模擬裝置的初始值，可重複，例如 --set hr[10]=1234 --set di[5]=ON
               modscript fmt <script.mbs>... [--write | --check]

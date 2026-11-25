@@ -55,8 +55,11 @@ dotnet run --project src/ModScript.Ui
 - 封包面板依行號分組，`wait` 的輪詢收合成「×N，最後值」，雙擊跳到該行。
 - 打字時即時靜態檢查（波浪底線 + 「問題」分頁）。
 - 勾選「模擬裝置」可以在沒有 PLC 時用記憶體內的假裝置試跑。
+- 深色模式：工具列右側切換「跟隨系統 / 淺色 / 深色」，選擇會記在 `%AppData%\ModScript\settings.json`。
 
 ![wait 等待中](docs/images/gui-wait.png)
+
+![深色模式，停在斷點](docs/images/gui-dark.png)
 
 ## 專案結構
 

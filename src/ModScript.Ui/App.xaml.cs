@@ -16,25 +16,29 @@ namespace ModScript.Ui;
 /// <summary>
 /// 組裝（composition root）。用法：
 ///   ModScript.Ui.exe [script.mbs]
-///   ModScript.Ui.exe --snapshot out.png [--open script.mbs] [--sim] [--run|--step] [--break N]... [--after ms] [--size WxH]
+///   ModScript.Ui.exe --snapshot out.png [--open script.mbs] [--sim] [--run|--step] [--break N]... [--after ms] [--size WxH] [--theme light|dark|system]
 /// --snapshot 會把視窗畫成 PNG 後結束（用來檢查版面）。
 /// </summary>
 public partial class App : Application
 {
     private ServiceProvider? _services;
 
-    public static ServiceProvider BuildServices(Dispatcher dispatcher)
+    /// <param name="settingsPath">偏好檔位置；null 為 %AppData%\ModScript\settings.json（snapshot 模式用暫存檔，不動使用者設定）。</param>
+    public static ServiceProvider BuildServices(Dispatcher dispatcher, string? settingsPath = null)
     {
         var services = new ServiceCollection();
         var ui = new SynchronizationContextScheduler(new DispatcherSynchronizationContext(dispatcher));
         services.AddSingleton(new AppSchedulers(ui, TaskPoolScheduler.Default));
 
         // service 層（Core，無 WPF 依賴）
+        services.AddSingleton<IAppSettingsService>(_ => new AppSettingsService(settingsPath));
         services.AddSingleton<ITransportProvider, TransportProvider>();
         services.AddSingleton<IScriptRunService>(sp => new ScriptRunService(sp.GetRequiredService<ITransportProvider>()));
         services.AddSingleton<IScriptCheckService, ScriptCheckService>();
         services.AddSingleton<IScriptFileService, ScriptFileService>();
         services.AddSingleton<IDialogService, DialogService>();
+        services.AddSingleton<ThemeService>();
+        services.AddSingleton<IThemeService>(sp => sp.GetRequiredService<ThemeService>());
 
         // ViewModel
         services.AddSingleton<EditorViewModel>();
@@ -49,10 +53,16 @@ public partial class App : Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
-        _services = BuildServices(Dispatcher);
-        var window = _services.GetRequiredService<MainWindow>();
-        var vm = _services.GetRequiredService<MainViewModel>();
         var opts = SnapshotOptions.Parse(e.Args);
+        _services = BuildServices(Dispatcher,
+            opts.Snapshot is null ? null : Path.Combine(Path.GetTempPath(), $"modscript-snapshot-{Environment.ProcessId}.json"));
+
+        var theme = _services.GetRequiredService<ThemeService>();
+        if (opts.Theme is { } t) theme.SetMode(t);
+        theme.Apply();
+        var window = _services.GetRequiredService<MainWindow>();
+        window.SourceInitialized += (_, _) => theme.ApplyTitleBar(window);
+        var vm = _services.GetRequiredService<MainViewModel>();
 
         if (opts.Snapshot is null)
         {
@@ -95,7 +105,9 @@ public partial class App : Application
             var visual = new DrawingVisual();
             using (var dc = visual.RenderOpen())
             {
-                dc.DrawRectangle(new VisualBrush(content), null, new Rect(0, 0, content.ActualWidth, content.ActualHeight));
+                var bounds = new Rect(0, 0, content.ActualWidth, content.ActualHeight);
+                dc.DrawRectangle(window.Background, null, bounds);   // 內容本身沒有背景，先畫視窗背景
+                dc.DrawRectangle(new VisualBrush(content), null, bounds);
             }
             bmp.Render(visual);
             var encoder = new PngBitmapEncoder();
@@ -117,7 +129,7 @@ public partial class App : Application
     }
 
     private sealed record SnapshotOptions(string? Snapshot, string? Open, bool Simulator, bool Run, bool Step,
-        IReadOnlyList<int> Breakpoints, int AfterMs, int Width, int Height)
+        IReadOnlyList<int> Breakpoints, int AfterMs, int Width, int Height, AppThemeMode? Theme)
     {
         public static SnapshotOptions Parse(string[] args)
         {
@@ -125,6 +137,7 @@ public partial class App : Application
             bool sim = false, run = false, step = false;
             var bps = new List<int>();
             int after = 1500, w = 1440, h = 900;
+            AppThemeMode? theme = null;
             for (int i = 0; i < args.Length; i++)
             {
                 switch (args[i])
@@ -132,6 +145,7 @@ public partial class App : Application
                     case "--snapshot": snapshot = args[++i]; break;
                     case "--open": open = args[++i]; break;
                     case "--sim": sim = true; break;
+                    case "--theme": theme = Enum.Parse<AppThemeMode>(args[++i], ignoreCase: true); break;
                     case "--run": run = true; break;
                     case "--step": step = true; break;
                     case "--break": bps.Add(int.Parse(args[++i])); break;
@@ -145,7 +159,7 @@ public partial class App : Application
                         break;
                 }
             }
-            return new SnapshotOptions(snapshot, open, sim, run, step, bps, after, w, h);
+            return new SnapshotOptions(snapshot, open, sim, run, step, bps, after, w, h, theme);
         }
     }
 }

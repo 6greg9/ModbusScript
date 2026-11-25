@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <SyntaxDefinition name="ModScript" extensions=".mbs" xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
-  <Color name="Comment" foreground="#6A8759" fontStyle="italic" />
-  <Color name="String" foreground="#A3501A" />
-  <Color name="Interpolation" foreground="#7A3E9D" fontWeight="bold" />
-  <Color name="Keyword" foreground="#1D4ED8" fontWeight="bold" />
-  <Color name="Space" foreground="#7C3AED" fontWeight="bold" />
-  <Color name="Type" foreground="#0E7490" />
-  <Color name="Constant" foreground="#B45309" fontWeight="bold" />
-  <Color name="Number" foreground="#047857" />
+  <Color name="Comment" foreground="$Comment$" fontStyle="italic" />
+  <Color name="String" foreground="$String$" />
+  <Color name="Interpolation" foreground="$Interpolation$" fontWeight="bold" />
+  <Color name="Keyword" foreground="$Keyword$" fontWeight="bold" />
+  <Color name="Space" foreground="$Space$" fontWeight="bold" />
+  <Color name="Type" foreground="$Type$" />
+  <Color name="Constant" foreground="$Constant$" fontWeight="bold" />
+  <Color name="Number" foreground="$Number$" />
 
   <RuleSet>
     <Span color="Comment" begin="//" />

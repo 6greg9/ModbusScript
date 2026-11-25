@@ -10,37 +10,57 @@ using ModScript.Ui.ViewModels;
 
 namespace ModScript.Ui.Editor;
 
-/// <summary>編輯器的配色（與 Themes/Theme.xaml 一致）。</summary>
-internal static class EditorPalette
+/// <summary>
+/// 編輯器配色（行狀態、徽章、margin、語法高亮）。淺色 / 深色各一組，
+/// 與 Themes/Colors.*.xaml 的色調一致。
+/// </summary>
+internal sealed class EditorPalette
 {
-    private static SolidColorBrush B(uint argb)
+    private static SolidColorBrush B(uint rgb, byte alpha = 0xFF)
     {
-        var b = new SolidColorBrush(Color.FromArgb((byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb));
+        var b = new SolidColorBrush(Color.FromArgb(alpha, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
         b.Freeze();
         return b;
     }
 
-    public static readonly Brush Running = B(0xFFFFF1B8);
-    public static readonly Brush Waiting = B(0xFFFFD8A8);
-    public static readonly Brush Done = B(0xFFE3F4E8);
-    public static readonly Brush Failed = B(0xFFFAD4D4);
-    public static readonly Brush Stopped = B(0xFFE7EAEE);
-    public static readonly Brush PausedFill = B(0xFFDCE9FF);
-    public static readonly Brush PausedBar = B(0xFF2563EB);
-    public static readonly Brush Breakpoint = B(0xFFDC2626);
-    public static readonly Brush BreakpointRing = B(0xFF991B1B);
-    public static readonly Brush CurrentArrow = B(0xFF16A34A);
-    public static readonly Brush BadgeFill = B(0xFFEEF2FF);
-    public static readonly Brush BadgeText = B(0xFF4338CA);
-    public static readonly Brush WaitBadgeFill = B(0xFFFFEDD5);
-    public static readonly Brush WaitBadgeText = B(0xFF9A3412);
-    public static readonly Brush ErrorSquiggle = B(0xFFDC2626);
-    public static readonly Brush WarningSquiggle = B(0xFFD97706);
-    public static readonly Brush MarginBack = B(0xFFF6F7F9);
+    public required bool IsDark { get; init; }
+
+    // 編輯器本體
+    public required Brush Background { get; init; }
+    public required Brush Foreground { get; init; }
+    public required Brush LineNumbers { get; init; }
+    public required Brush CurrentLine { get; init; }
+    public required Brush Selection { get; init; }
+    public required Brush Caret { get; init; }
+    public required Brush MarginBack { get; init; }
+
+    // 行狀態
+    public required Brush Running { get; init; }
+    public required Brush Waiting { get; init; }
+    public required Brush Done { get; init; }
+    public required Brush Failed { get; init; }
+    public required Brush Stopped { get; init; }
+    public required Brush PausedFill { get; init; }
+    public required Brush PausedBar { get; init; }
+
+    // margin 與徽章
+    public required Brush Breakpoint { get; init; }
+    public required Brush BreakpointRing { get; init; }
+    public required Brush CurrentArrow { get; init; }
+    public required Brush ArrowOutline { get; init; }
+    public required Brush BadgeFill { get; init; }
+    public required Brush BadgeText { get; init; }
+    public required Brush WaitBadgeFill { get; init; }
+    public required Brush WaitBadgeText { get; init; }
+    public required Brush ErrorSquiggle { get; init; }
+    public required Brush WarningSquiggle { get; init; }
+
+    /// <summary>xshd 的顏色（名稱 → #RRGGBB），載入語法定義時代入 $Name$。</summary>
+    public required IReadOnlyDictionary<string, string> Syntax { get; init; }
 
     public static readonly Typeface BadgeFace = new(new FontFamily("Segoe UI, Microsoft JhengHei UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
 
-    public static Brush? ForStatus(LineStatus s) => s switch
+    public Brush? ForStatus(LineStatus s) => s switch
     {
         LineStatus.Running => Running,
         LineStatus.Waiting => Waiting,
@@ -49,13 +69,83 @@ internal static class EditorPalette
         LineStatus.Stopped => Stopped,
         _ => null,
     };
+
+    public static readonly EditorPalette Light = new()
+    {
+        IsDark = false,
+        Background = B(0xFFFFFF),
+        Foreground = B(0x1F2937),
+        LineNumbers = B(0x9CA3AF),
+        CurrentLine = B(0x000000, 0x10),
+        Selection = B(0x3B82F6, 0x40),
+        Caret = B(0x111827),
+        MarginBack = B(0xF6F7F9),
+        Running = B(0xFFF1B8),
+        Waiting = B(0xFFD8A8),
+        Done = B(0xE3F4E8),
+        Failed = B(0xFAD4D4),
+        Stopped = B(0xE7EAEE),
+        PausedFill = B(0xDCE9FF),
+        PausedBar = B(0x2563EB),
+        Breakpoint = B(0xDC2626),
+        BreakpointRing = B(0x991B1B),
+        CurrentArrow = B(0x16A34A),
+        ArrowOutline = B(0xFFFFFF),
+        BadgeFill = B(0xEEF2FF),
+        BadgeText = B(0x4338CA),
+        WaitBadgeFill = B(0xFFEDD5),
+        WaitBadgeText = B(0x9A3412),
+        ErrorSquiggle = B(0xDC2626),
+        WarningSquiggle = B(0xD97706),
+        Syntax = new Dictionary<string, string>
+        {
+            ["Comment"] = "#6A8759", ["String"] = "#A3501A", ["Interpolation"] = "#7A3E9D",
+            ["Keyword"] = "#1D4ED8", ["Space"] = "#7C3AED", ["Type"] = "#0E7490",
+            ["Constant"] = "#B45309", ["Number"] = "#047857",
+        },
+    };
+
+    public static readonly EditorPalette Dark = new()
+    {
+        IsDark = true,
+        Background = B(0x1E2125),
+        Foreground = B(0xD8DEE4),
+        LineNumbers = B(0x5C6370),
+        CurrentLine = B(0xFFFFFF, 0x0C),
+        Selection = B(0x3B82F6, 0x55),
+        Caret = B(0xE6E8EB),
+        MarginBack = B(0x1A1D21),
+        Running = B(0x4A3F12),
+        Waiting = B(0x4D3014),
+        Done = B(0x1D3527),
+        Failed = B(0x4D2226),
+        Stopped = B(0x2C3138),
+        PausedFill = B(0x1F3A5F),
+        PausedBar = B(0x6AA8FF),
+        Breakpoint = B(0xEF4444),
+        BreakpointRing = B(0xFCA5A5),
+        CurrentArrow = B(0x4ADE80),
+        ArrowOutline = B(0x1E2125),
+        BadgeFill = B(0x312E81),
+        BadgeText = B(0xC7D2FE),
+        WaitBadgeFill = B(0x5A2A0C),
+        WaitBadgeText = B(0xFDBA74),
+        ErrorSquiggle = B(0xF87171),
+        WarningSquiggle = B(0xFBBF24),
+        Syntax = new Dictionary<string, string>
+        {
+            ["Comment"] = "#6A9955", ["String"] = "#E0A47A", ["Interpolation"] = "#D197D9",
+            ["Keyword"] = "#6CB6FF", ["Space"] = "#C792EA", ["Type"] = "#4EC9B0",
+            ["Constant"] = "#F0A35E", ["Number"] = "#B5CEA8",
+        },
+    };
 }
 
 /// <summary>
 /// 行背景：執行中 / 等待 / 完成 / 失敗 / 停止；暫停行加藍色底與左側色條；
 /// 迴圈行在行尾顯示「第 N 圈」，wait 行顯示輪詢次數與最後值。
 /// </summary>
-internal sealed class LineStateRenderer(EditorViewModel vm) : IBackgroundRenderer
+internal sealed class LineStateRenderer(EditorViewModel vm, Func<EditorPalette> palette) : IBackgroundRenderer
 {
     public KnownLayer Layer => KnownLayer.Background;
 
@@ -74,22 +164,22 @@ internal sealed class LineStateRenderer(EditorViewModel vm) : IBackgroundRendere
 
             if (t.PausedLine == line)
             {
-                dc.DrawRectangle(EditorPalette.PausedFill, null, rect);
-                dc.DrawRectangle(EditorPalette.PausedBar, null, new Rect(0, top, 3, visual.Height));
+                dc.DrawRectangle(palette().PausedFill, null, rect);
+                dc.DrawRectangle(palette().PausedBar, null, new Rect(0, top, 3, visual.Height));
             }
-            else if (EditorPalette.ForStatus(t.StatusOf(line)) is { } brush)
+            else if (palette().ForStatus(t.StatusOf(line)) is { } brush)
             {
                 dc.DrawRectangle(brush, null, rect);
             }
 
             string? badge = null;
-            Brush fill = EditorPalette.BadgeFill, fg = EditorPalette.BadgeText;
+            Brush fill = palette().BadgeFill, fg = palette().BadgeText;
             if (t.LoopCountOf(line) is { } n) badge = $"第 {n} 圈";
             if (t.StatusOf(line) == LineStatus.Waiting && t.WaitOf(line) is { } w)
             {
                 badge = $"等待中 #{w.PollCount}，最後值 {w.LastValue}";
-                fill = EditorPalette.WaitBadgeFill;
-                fg = EditorPalette.WaitBadgeText;
+                fill = palette().WaitBadgeFill;
+                fg = palette().WaitBadgeText;
             }
             if (badge is null) continue;
 
@@ -106,7 +196,7 @@ internal sealed class LineStateRenderer(EditorViewModel vm) : IBackgroundRendere
 }
 
 /// <summary>靜態檢查結果的波浪底線。</summary>
-internal sealed class DiagnosticRenderer(EditorViewModel vm) : IBackgroundRenderer
+internal sealed class DiagnosticRenderer(EditorViewModel vm, Func<EditorPalette> palette) : IBackgroundRenderer
 {
     public KnownLayer Layer => KnownLayer.Selection;
 
@@ -126,7 +216,7 @@ internal sealed class DiagnosticRenderer(EditorViewModel vm) : IBackgroundRender
             if (end <= start) end = Math.Min(start + 1, line.EndOffset);
             if (end <= start) { start = Math.Max(line.Offset, start - 1); end = start + 1; }
 
-            var pen = new Pen(d.IsError ? EditorPalette.ErrorSquiggle : EditorPalette.WarningSquiggle, 1.2);
+            var pen = new Pen(d.IsError ? palette().ErrorSquiggle : palette().WarningSquiggle, 1.2);
             pen.Freeze();
             var segment = new ICSharpCode.AvalonEdit.Document.TextSegment { StartOffset = start, EndOffset = Math.Min(end, doc.TextLength) };
             foreach (var r in BackgroundGeometryBuilder.GetRectsForSegment(textView, segment))
@@ -154,11 +244,13 @@ internal sealed class DiagnosticRenderer(EditorViewModel vm) : IBackgroundRender
 internal sealed class BreakpointMargin : AbstractMargin
 {
     private readonly EditorViewModel _vm;
+    private readonly Func<EditorPalette> palette;
     private const double MarginWidth = 20;
 
-    public BreakpointMargin(EditorViewModel vm)
+    public BreakpointMargin(EditorViewModel vm, Func<EditorPalette> palette)
     {
         _vm = vm;
+        this.palette = palette;
         Cursor = Cursors.Hand;
         ToolTip = "點擊設定 / 取消斷點（F9）";
     }
@@ -177,12 +269,12 @@ internal sealed class BreakpointMargin : AbstractMargin
 
     protected override void OnRender(DrawingContext dc)
     {
-        dc.DrawRectangle(EditorPalette.MarginBack, null, new Rect(0, 0, ActualWidth, ActualHeight));
+        dc.DrawRectangle(palette().MarginBack, null, new Rect(0, 0, ActualWidth, ActualHeight));
         var tv = TextView;
         if (tv is null || !tv.VisualLinesValid) return;
         var t = _vm.Tracker;
         var bps = _vm.BreakpointLines.ToHashSet();
-        var ring = new Pen(EditorPalette.BreakpointRing, 1);
+        var ring = new Pen(palette().BreakpointRing, 1);
         ring.Freeze();
 
         foreach (var visual in tv.VisualLines)
@@ -193,10 +285,10 @@ internal sealed class BreakpointMargin : AbstractMargin
             var r = Math.Min(6, visual.Height / 2 - 2);
 
             if (bps.Contains(line))
-                dc.DrawEllipse(EditorPalette.Breakpoint, ring, new Point(MarginWidth / 2, cy), r, r);
+                dc.DrawEllipse(palette().Breakpoint, ring, new Point(MarginWidth / 2, cy), r, r);
 
-            Brush? arrow = t.PausedLine == line ? EditorPalette.PausedBar
-                : t.CurrentLine == line ? EditorPalette.CurrentArrow : null;
+            Brush? arrow = t.PausedLine == line ? palette().PausedBar
+                : t.CurrentLine == line ? palette().CurrentArrow : null;
             if (arrow is null) continue;
             var geo = new StreamGeometry();
             using (var ctx = geo.Open())
@@ -206,7 +298,7 @@ internal sealed class BreakpointMargin : AbstractMargin
                 ctx.LineTo(new Point(4, cy + 5), true, false);
             }
             geo.Freeze();
-            dc.DrawGeometry(arrow, new Pen(Brushes.White, 1), geo);
+            dc.DrawGeometry(arrow, new Pen(palette().ArrowOutline, 1), geo);
         }
     }
 

@@ -11,7 +11,7 @@
         mc:Ignorable="d"
         d:DataContext="{d:DesignInstance vm:MainViewModel}"
         Title="{Binding Title}" Width="1440" Height="900" MinWidth="900" MinHeight="560"
-        Background="{StaticResource WindowBack}" FontFamily="{StaticResource UiFont}"
+        Background="{DynamicResource WindowBack}" Foreground="{DynamicResource Text}" FontFamily="{StaticResource UiFont}"
         TextOptions.TextFormattingMode="Display" UseLayoutRounding="True">
 
     <Window.InputBindings>
@@ -31,7 +31,7 @@
         <!-- 封包群組 -->
         <DataTemplate x:Key="PacketGroupTemplate" DataType="{x:Type core:PacketGroup}">
             <StackPanel Margin="6,3,6,3">
-                <Border x:Name="Header" Background="{StaticResource GroupBack}" CornerRadius="4" Padding="6,4" Cursor="Hand"
+                <Border x:Name="Header" Background="{DynamicResource GroupBack}" CornerRadius="4" Padding="6,4" Cursor="Hand"
                         ToolTip="雙擊跳到這一行">
                     <Border.InputBindings>
                         <MouseBinding Gesture="LeftDoubleClick"
@@ -39,19 +39,19 @@
                                       CommandParameter="{Binding}" />
                     </Border.InputBindings>
                     <DockPanel LastChildFill="True">
-                        <TextBlock DockPanel.Dock="Right" Text="{Binding TimeText}" Foreground="{StaticResource MutedText}"
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding TimeText}" Foreground="{DynamicResource MutedText}"
                                    FontSize="11" VerticalAlignment="Center" Margin="8,0,0,0" />
                         <ToggleButton DockPanel.Dock="Left" IsChecked="{Binding IsExpanded}" Width="18" Height="18" Margin="0,0,4,0"
                                       Visibility="{Binding IsWait, Converter={StaticResource BoolToVis}}"
-                                      Background="Transparent" BorderThickness="0" Cursor="Hand" ToolTip="展開 / 收合輪詢封包">
-                            <TextBlock x:Name="Chevron" Text="&#xE76C;" FontFamily="{StaticResource IconFont}" FontSize="10" />
+                                      Style="{StaticResource ChevronToggle}" ToolTip="展開 / 收合輪詢封包">
+                            <TextBlock x:Name="Chevron" Text="&#xE76C;" FontFamily="{StaticResource IconFont}" FontSize="10" Foreground="{DynamicResource MutedText}" />
                         </ToggleButton>
-                        <TextBlock DockPanel.Dock="Left" Text="{Binding Line, StringFormat=L{0}}" FontWeight="SemiBold" Foreground="{StaticResource Accent}"
+                        <TextBlock DockPanel.Dock="Left" Text="{Binding Line, StringFormat=L{0}}" FontWeight="SemiBold" Foreground="{DynamicResource Accent}"
                                    MinWidth="36" VerticalAlignment="Center" FontFamily="{StaticResource MonoFont}" FontSize="12" />
-                        <TextBlock DockPanel.Dock="Right" Text="{Binding Summary}" Foreground="{StaticResource WarningText}" FontWeight="SemiBold"
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding Summary}" Foreground="{DynamicResource WarningText}" FontWeight="SemiBold"
                                    FontSize="12" VerticalAlignment="Center" Margin="8,0,0,0" />
                         <TextBlock Text="{Binding LineText}" FontFamily="{StaticResource MonoFont}" FontSize="12" TextTrimming="CharacterEllipsis"
-                                   VerticalAlignment="Center" Foreground="{StaticResource Text}" />
+                                   VerticalAlignment="Center" Foreground="{DynamicResource Text}" />
                     </DockPanel>
                 </Border>
                 <ItemsControl ItemsSource="{Binding Transactions}" Margin="22,2,0,0"
@@ -68,18 +68,18 @@
                                     <RowDefinition />
                                     <RowDefinition />
                                 </Grid.RowDefinitions>
-                                <TextBlock Text="TX" Foreground="{StaticResource TxText}" FontWeight="SemiBold" />
+                                <TextBlock Text="TX" Foreground="{DynamicResource TxText}" FontWeight="SemiBold" />
                                 <TextBlock Grid.Column="1" Text="{Binding TxHex}" TextWrapping="Wrap" />
-                                <TextBlock x:Name="RxLabel" Grid.Row="1" Text="RX" Foreground="{StaticResource RxText}" FontWeight="SemiBold"
+                                <TextBlock x:Name="RxLabel" Grid.Row="1" Text="RX" Foreground="{DynamicResource RxText}" FontWeight="SemiBold"
                                            Visibility="{Binding HasRx, Converter={StaticResource BoolToVis}}" />
                                 <TextBlock x:Name="RxHex" Grid.Row="1" Grid.Column="1" Text="{Binding RxHex}" TextWrapping="Wrap" />
-                                <TextBlock Grid.Row="1" Grid.Column="2" Text="{Binding ElapsedText}" Foreground="{StaticResource MutedText}"
+                                <TextBlock Grid.Row="1" Grid.Column="2" Text="{Binding ElapsedText}" Foreground="{DynamicResource MutedText}"
                                            Margin="10,0,0,0" FontFamily="{StaticResource UiFont}" FontSize="11" VerticalAlignment="Center" />
                             </Grid>
                             <DataTemplate.Triggers>
                                 <DataTrigger Binding="{Binding IsException}" Value="True">
-                                    <Setter TargetName="RxLabel" Property="Foreground" Value="{StaticResource ErrorText}" />
-                                    <Setter TargetName="RxHex" Property="Foreground" Value="{StaticResource ErrorText}" />
+                                    <Setter TargetName="RxLabel" Property="Foreground" Value="{DynamicResource ErrorText}" />
+                                    <Setter TargetName="RxHex" Property="Foreground" Value="{DynamicResource ErrorText}" />
                                 </DataTrigger>
                             </DataTemplate.Triggers>
                         </DataTemplate>
@@ -88,10 +88,10 @@
             </StackPanel>
             <DataTemplate.Triggers>
                 <DataTrigger Binding="{Binding IsWait}" Value="True">
-                    <Setter TargetName="Header" Property="Background" Value="{StaticResource GroupWaitBack}" />
+                    <Setter TargetName="Header" Property="Background" Value="{DynamicResource GroupWaitBack}" />
                 </DataTrigger>
                 <DataTrigger Binding="{Binding HasException}" Value="True">
-                    <Setter TargetName="Header" Property="Background" Value="{StaticResource GroupErrorBack}" />
+                    <Setter TargetName="Header" Property="Background" Value="{DynamicResource GroupErrorBack}" />
                 </DataTrigger>
                 <DataTrigger Binding="{Binding IsExpanded}" Value="True">
                     <Setter TargetName="Chevron" Property="Text" Value="&#xE70D;" />
@@ -107,19 +107,19 @@
                     <ColumnDefinition Width="44" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="{Binding TimeText}" Foreground="{StaticResource MutedText}" FontFamily="{StaticResource MonoFont}" FontSize="12" />
-                <TextBlock Grid.Column="1" Text="{Binding LineText}" Foreground="{StaticResource Accent}" FontFamily="{StaticResource MonoFont}" FontSize="12" />
+                <TextBlock Text="{Binding TimeText}" Foreground="{DynamicResource MutedText}" FontFamily="{StaticResource MonoFont}" FontSize="12" />
+                <TextBlock Grid.Column="1" Text="{Binding LineText}" Foreground="{DynamicResource Accent}" FontFamily="{StaticResource MonoFont}" FontSize="12" />
                 <TextBlock x:Name="Msg" Grid.Column="2" Text="{Binding Message}" FontFamily="{StaticResource MonoFont}" FontSize="12" TextWrapping="Wrap" />
             </Grid>
             <DataTemplate.Triggers>
                 <DataTrigger Binding="{Binding Kind}" Value="{x:Static core:OutputKind.Info}">
-                    <Setter TargetName="Msg" Property="Foreground" Value="{StaticResource MutedText}" />
+                    <Setter TargetName="Msg" Property="Foreground" Value="{DynamicResource MutedText}" />
                 </DataTrigger>
                 <DataTrigger Binding="{Binding Kind}" Value="{x:Static core:OutputKind.Warning}">
-                    <Setter TargetName="Msg" Property="Foreground" Value="{StaticResource WarningText}" />
+                    <Setter TargetName="Msg" Property="Foreground" Value="{DynamicResource WarningText}" />
                 </DataTrigger>
                 <DataTrigger Binding="{Binding Kind}" Value="{x:Static core:OutputKind.Error}">
-                    <Setter TargetName="Msg" Property="Foreground" Value="{StaticResource ErrorText}" />
+                    <Setter TargetName="Msg" Property="Foreground" Value="{DynamicResource ErrorText}" />
                     <Setter TargetName="Msg" Property="FontWeight" Value="SemiBold" />
                 </DataTrigger>
             </DataTemplate.Triggers>
@@ -134,15 +134,15 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock x:Name="Icon" Text="&#xE7BA;" FontFamily="{StaticResource IconFont}" Foreground="{StaticResource WarningText}" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="1" Text="{Binding Code}" Foreground="{StaticResource MutedText}" FontFamily="{StaticResource MonoFont}" FontSize="12" VerticalAlignment="Center" />
+                <TextBlock x:Name="Icon" Text="&#xE7BA;" FontFamily="{StaticResource IconFont}" Foreground="{DynamicResource WarningText}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Text="{Binding Code}" Foreground="{DynamicResource MutedText}" FontFamily="{StaticResource MonoFont}" FontSize="12" VerticalAlignment="Center" />
                 <TextBlock Grid.Column="2" Text="{Binding Message}" FontSize="12.5" TextWrapping="Wrap" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="3" Text="{Binding Location}" Foreground="{StaticResource MutedText}" FontFamily="{StaticResource MonoFont}" FontSize="12" Margin="12,0,4,0" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="3" Text="{Binding Location}" Foreground="{DynamicResource MutedText}" FontFamily="{StaticResource MonoFont}" FontSize="12" Margin="12,0,4,0" VerticalAlignment="Center" />
             </Grid>
             <DataTemplate.Triggers>
                 <DataTrigger Binding="{Binding IsError}" Value="True">
                     <Setter TargetName="Icon" Property="Text" Value="&#xEA39;" />
-                    <Setter TargetName="Icon" Property="Foreground" Value="{StaticResource ErrorText}" />
+                    <Setter TargetName="Icon" Property="Foreground" Value="{DynamicResource ErrorText}" />
                 </DataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>
@@ -150,8 +150,15 @@
 
     <DockPanel>
         <!-- ───────── 工具列 ───────── -->
-        <Border DockPanel.Dock="Top" Background="{StaticResource ToolbarBack}" BorderBrush="{StaticResource PanelBorder}" BorderThickness="0,0,0,1" Padding="8,6">
+        <Border DockPanel.Dock="Top" Background="{DynamicResource ToolbarBack}" BorderBrush="{DynamicResource PanelBorder}" BorderThickness="0,0,0,1" Padding="8,6">
             <DockPanel>
+                <Button DockPanel.Dock="Right" Style="{StaticResource ToolButton}" Command="{Binding CycleThemeCommand}"
+                        ToolTip="切換主題：跟隨系統 → 淺色 → 深色">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Style="{StaticResource IconText}" Text="{Binding ThemeIcon}" />
+                        <TextBlock Text="{Binding ThemeLabel}" />
+                    </StackPanel>
+                </Button>
                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
                     <Button Style="{StaticResource ToolButton}" Command="{Binding NewCommand}" ToolTip="新增（Ctrl+N）">
                         <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource IconText}" Text="&#xE8A5;" /><TextBlock Text="新增" /></StackPanel>
@@ -166,16 +173,16 @@
                     <Border Style="{StaticResource ToolSeparator}" />
 
                     <Button x:Name="RunButton" Style="{StaticResource ToolButton}" Command="{Binding RunCommand}" ToolTip="執行 / 繼續（F5）">
-                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource IconText}" Text="&#xE768;" Foreground="{StaticResource RunGreen}" /><TextBlock Text="執行" FontWeight="SemiBold" /></StackPanel>
+                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource IconText}" Text="&#xE768;" Foreground="{DynamicResource RunGreen}" /><TextBlock Text="執行" FontWeight="SemiBold" /></StackPanel>
                     </Button>
                     <Button Style="{StaticResource ToolButton}" Command="{Binding StepCommand}" ToolTip="單步（F10）">
-                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource IconText}" Text="&#xE893;" Foreground="{StaticResource Accent}" /><TextBlock Text="單步" /></StackPanel>
+                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource IconText}" Text="&#xE893;" Foreground="{DynamicResource Accent}" /><TextBlock Text="單步" /></StackPanel>
                     </Button>
                     <Button Style="{StaticResource ToolButton}" Command="{Binding PauseCommand}" ToolTip="暫停（F6）：目前這行完成後停下">
-                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource IconText}" Text="&#xE769;" Foreground="{StaticResource PauseAmber}" /><TextBlock Text="暫停" /></StackPanel>
+                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource IconText}" Text="&#xE769;" Foreground="{DynamicResource PauseAmber}" /><TextBlock Text="暫停" /></StackPanel>
                     </Button>
                     <Button Style="{StaticResource ToolButton}" Command="{Binding StopCommand}" ToolTip="停止（Shift+F5）：會執行 finally">
-                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource IconText}" Text="&#xE71A;" Foreground="{StaticResource StopRed}" /><TextBlock Text="停止" /></StackPanel>
+                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource IconText}" Text="&#xE71A;" Foreground="{DynamicResource StopRed}" /><TextBlock Text="停止" /></StackPanel>
                     </Button>
 
                     <Border Style="{StaticResource ToolSeparator}" />
@@ -191,8 +198,8 @@
         </Border>
 
         <!-- ───────── 狀態列 ───────── -->
-        <Border DockPanel.Dock="Bottom" Background="{StaticResource ToolbarBack}" BorderBrush="{StaticResource PanelBorder}" BorderThickness="0,1,0,0" Padding="12,4">
-            <DockPanel TextElement.FontSize="12" TextElement.Foreground="{StaticResource MutedText}">
+        <Border DockPanel.Dock="Bottom" Background="{DynamicResource ToolbarBack}" BorderBrush="{DynamicResource PanelBorder}" BorderThickness="0,1,0,0" Padding="12,4">
+            <DockPanel TextElement.FontSize="12" TextElement.Foreground="{DynamicResource MutedText}">
                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
                     <TextBlock Text="{Binding Packets.Summary}" Margin="0,0,18,0" />
                     <TextBlock Text="{Binding ElapsedText}" Margin="0,0,18,0" FontFamily="{StaticResource MonoFont}" />
@@ -201,22 +208,22 @@
                 <Ellipse x:Name="StateDot" Width="9" Height="9" Margin="0,0,8,0" VerticalAlignment="Center">
                     <Ellipse.Style>
                         <Style TargetType="Ellipse">
-                            <Setter Property="Fill" Value="#9CA3AF" />
+                            <Setter Property="Fill" Value="{DynamicResource StateIdle}" />
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding RunState}" Value="{x:Static svc:RunState.Running}">
-                                    <Setter Property="Fill" Value="{StaticResource RunGreen}" />
+                                    <Setter Property="Fill" Value="{DynamicResource RunGreen}" />
                                 </DataTrigger>
                                 <DataTrigger Binding="{Binding RunState}" Value="{x:Static svc:RunState.Paused}">
-                                    <Setter Property="Fill" Value="{StaticResource Accent}" />
+                                    <Setter Property="Fill" Value="{DynamicResource Accent}" />
                                 </DataTrigger>
                                 <DataTrigger Binding="{Binding RunState}" Value="{x:Static svc:RunState.Stopping}">
-                                    <Setter Property="Fill" Value="{StaticResource StopRed}" />
+                                    <Setter Property="Fill" Value="{DynamicResource StopRed}" />
                                 </DataTrigger>
                             </Style.Triggers>
                         </Style>
                     </Ellipse.Style>
                 </Ellipse>
-                <TextBlock Text="{Binding StateText}" FontWeight="SemiBold" Foreground="{StaticResource Text}" Margin="0,0,12,0" />
+                <TextBlock Text="{Binding StateText}" FontWeight="SemiBold" Foreground="{DynamicResource Text}" Margin="0,0,12,0" />
                 <TextBlock Text="{Binding StatusText}" TextTrimming="CharacterEllipsis" />
             </DockPanel>
         </Border>
@@ -239,12 +246,12 @@
                 <DockPanel>
                     <Border DockPanel.Dock="Top" Style="{StaticResource PanelHeader}">
                         <DockPanel>
-                            <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="11.5" Foreground="{StaticResource MutedText}"
+                            <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource MutedText}"
                                        Text="F5 執行 · F10 單步 · F9 斷點 · Shift+F5 停止" />
                             <TextBlock Style="{StaticResource PanelTitle}" Text="{Binding DocumentName}" />
                         </DockPanel>
                     </Border>
-                    <ed:ScriptEditor x:Name="ScriptEditor" ViewModel="{Binding Editor}" />
+                    <ed:ScriptEditor x:Name="ScriptEditor" ViewModel="{Binding Editor}" IsDark="{Binding IsDarkTheme}" />
                 </DockPanel>
             </Border>
 
@@ -260,7 +267,7 @@
                                 <Button Style="{StaticResource SmallButton}" Content="清除" Command="{Binding Packets.ClearCommand}" />
                             </StackPanel>
                             <TextBlock Style="{StaticResource PanelTitle}" Text="封包" />
-                            <TextBlock Text="依行號分組 · wait 輪詢收合" Foreground="{StaticResource MutedText}" FontSize="11.5" VerticalAlignment="Center" Margin="10,0,0,0" />
+                            <TextBlock Text="依行號分組 · wait 輪詢收合" Foreground="{DynamicResource MutedText}" FontSize="11.5" VerticalAlignment="Center" Margin="10,0,0,0" />
                         </DockPanel>
                     </Border>
                     <ListBox x:Name="PacketList" Style="{StaticResource PlainList}" ItemContainerStyle="{StaticResource PlainItem}"
@@ -273,7 +280,7 @@
 
             <!-- 輸出 / 問題 -->
             <Border Grid.Row="2" Grid.ColumnSpan="3" Style="{StaticResource Panel}">
-                <TabControl SelectedIndex="{Binding SelectedBottomTab}" BorderThickness="0" Background="Transparent" Padding="0">
+                <TabControl Style="{StaticResource FlatTabControl}" SelectedIndex="{Binding SelectedBottomTab}">
                     <TabItem Style="{StaticResource FlatTab}" Header="輸出">
                         <DockPanel>
                             <Button DockPanel.Dock="Right" VerticalAlignment="Top" Style="{StaticResource SmallButton}" Content="清除" Command="{Binding Output.ClearCommand}" Margin="4" />

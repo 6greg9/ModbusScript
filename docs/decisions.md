@@ -228,3 +228,12 @@ TextDocument 不是視覺元件，放在 ViewModel 可以用 `TextAnchor` 讓斷
 - 所有專案改為 `net10.0`（GUI 與 GUI 測試為 `net10.0-windows10.0.19041.0`），`global.json` 鎖 SDK 10.0.401（`latestFeature`）。SPEC 第 2 節原寫 .NET 8，依使用者指示升級。
 - 方案檔改用 `ModScript.slnx`（需 SDK 9.0.200 以上 / Visual Studio 2022 17.13 以上）。
 - WPF 專案的 TFM 必須帶 Windows 版本：ReactiveUI.WPF 20 只提供 `-windows10.0.19041` 的組件，用 `net*-windows` 時 NuGet 會退回 .NET Framework 版本（NU1701 警告）。
+
+**D-040 深色模式**
+- 色彩分成 `Themes/Colors.Light.xaml` 與 `Themes/Colors.Dark.xaml`（key 必須相同，有測試檢查），放在 `Application.Resources.MergedDictionaries[0]`；樣式（`Theme.xaml`）與畫面一律以 `DynamicResource` 參照，切換時即時更新。
+- WPF 預設的 CheckBox、ScrollBar、ScrollViewer 角落、ToolTip、TabControl 會畫出系統淺色，所以補上自訂樣式；沒有改用 .NET 9+ 的 Fluent `ThemeMode`（仍屬實驗性 API，且會改變既有控制項的尺寸與外觀）。
+- 編輯器（AvalonEdit）不吃 WPF 資源：`EditorPalette` 有淺色 / 深色兩組（背景、行號、選取、行狀態、徽章、波浪線），xshd 的顏色寫成 `$Name$` 佔位，載入時代入該主題的顏色。`ScriptEditor.IsDark` 繫結到 `MainViewModel.IsDarkTheme`。
+- 主題偏好（跟隨系統 / 淺色 / 深色）由 Core 的 `IAppSettingsService` 存到 `%AppData%\ModScript\settings.json`；檔案損毀或無法寫入時使用預設值，不影響程式。
+- 「跟隨系統」讀取 `HKCU\...\Themes\Personalize\AppsUseLightTheme`，並監聽 `SystemEvents.UserPreferenceChanged`，Windows 切換主題時即時跟著換。
+- 標題列以 `DwmSetWindowAttribute(DWMWA_USE_IMMERSIVE_DARK_MODE)` 切換深色。
+- snapshot 模式加上 `--theme light|dark|system`，且使用暫存的設定檔，不會改到使用者的偏好。

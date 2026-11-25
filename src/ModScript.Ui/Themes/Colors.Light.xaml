@@ -1,0 +1,34 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- 淺色主題。key 必須與 Colors.Dark.xaml 完全相同（有測試檢查）。 -->
+    <SolidColorBrush x:Key="WindowBack" Color="#EEF1F5" />
+    <SolidColorBrush x:Key="PanelBack" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="PanelBorder" Color="#D9DEE5" />
+    <SolidColorBrush x:Key="HeaderBack" Color="#F6F7F9" />
+    <SolidColorBrush x:Key="ToolbarBack" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="Text" Color="#1F2937" />
+    <SolidColorBrush x:Key="MutedText" Color="#6B7280" />
+    <SolidColorBrush x:Key="Accent" Color="#2563EB" />
+    <SolidColorBrush x:Key="HoverBack" Color="#EEF2F7" />
+    <SolidColorBrush x:Key="PressedBack" Color="#E2E8F0" />
+    <SolidColorBrush x:Key="RunGreen" Color="#16A34A" />
+    <SolidColorBrush x:Key="StopRed" Color="#DC2626" />
+    <SolidColorBrush x:Key="PauseAmber" Color="#D97706" />
+    <SolidColorBrush x:Key="ErrorText" Color="#B91C1C" />
+    <SolidColorBrush x:Key="WarningText" Color="#B45309" />
+    <SolidColorBrush x:Key="GroupBack" Color="#F3F5F8" />
+    <SolidColorBrush x:Key="GroupWaitBack" Color="#FFF4E6" />
+    <SolidColorBrush x:Key="GroupErrorBack" Color="#FDECEC" />
+    <SolidColorBrush x:Key="TxText" Color="#1D4ED8" />
+    <SolidColorBrush x:Key="RxText" Color="#047857" />
+    <SolidColorBrush x:Key="ListHover" Color="#F8FAFC" />
+    <SolidColorBrush x:Key="ListSelected" Color="#EAF1FF" />
+    <SolidColorBrush x:Key="ScrollThumb" Color="#C5CBD3" />
+    <SolidColorBrush x:Key="ScrollThumbHover" Color="#9CA3AF" />
+    <SolidColorBrush x:Key="CheckBack" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="CheckBorder" Color="#9CA3AF" />
+    <SolidColorBrush x:Key="CheckMark" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="ToolTipBack" Color="#1F2937" />
+    <SolidColorBrush x:Key="ToolTipText" Color="#F9FAFB" />
+    <SolidColorBrush x:Key="StateIdle" Color="#9CA3AF" />
+</ResourceDictionary>

@@ -1,0 +1,34 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- 深色主題。key 必須與 Colors.Light.xaml 完全相同（有測試檢查）。 -->
+    <SolidColorBrush x:Key="WindowBack" Color="#15171A" />
+    <SolidColorBrush x:Key="PanelBack" Color="#1E2125" />
+    <SolidColorBrush x:Key="PanelBorder" Color="#30353C" />
+    <SolidColorBrush x:Key="HeaderBack" Color="#24282D" />
+    <SolidColorBrush x:Key="ToolbarBack" Color="#1B1E22" />
+    <SolidColorBrush x:Key="Text" Color="#E6E8EB" />
+    <SolidColorBrush x:Key="MutedText" Color="#9AA3AF" />
+    <SolidColorBrush x:Key="Accent" Color="#6AA8FF" />
+    <SolidColorBrush x:Key="HoverBack" Color="#2A2F35" />
+    <SolidColorBrush x:Key="PressedBack" Color="#353B42" />
+    <SolidColorBrush x:Key="RunGreen" Color="#4ADE80" />
+    <SolidColorBrush x:Key="StopRed" Color="#F87171" />
+    <SolidColorBrush x:Key="PauseAmber" Color="#FBBF24" />
+    <SolidColorBrush x:Key="ErrorText" Color="#FF8A8A" />
+    <SolidColorBrush x:Key="WarningText" Color="#FBBF24" />
+    <SolidColorBrush x:Key="GroupBack" Color="#262A30" />
+    <SolidColorBrush x:Key="GroupWaitBack" Color="#3A2D18" />
+    <SolidColorBrush x:Key="GroupErrorBack" Color="#3F2326" />
+    <SolidColorBrush x:Key="TxText" Color="#8CC2FF" />
+    <SolidColorBrush x:Key="RxText" Color="#6EE7B7" />
+    <SolidColorBrush x:Key="ListHover" Color="#252930" />
+    <SolidColorBrush x:Key="ListSelected" Color="#1F3A5F" />
+    <SolidColorBrush x:Key="ScrollThumb" Color="#454B54" />
+    <SolidColorBrush x:Key="ScrollThumbHover" Color="#5F6670" />
+    <SolidColorBrush x:Key="CheckBack" Color="#1E2125" />
+    <SolidColorBrush x:Key="CheckBorder" Color="#6B7280" />
+    <SolidColorBrush x:Key="CheckMark" Color="#0F1720" />
+    <SolidColorBrush x:Key="ToolTipBack" Color="#E6E8EB" />
+    <SolidColorBrush x:Key="ToolTipText" Color="#15171A" />
+    <SolidColorBrush x:Key="StateIdle" Color="#6B7280" />
+</ResourceDictionary>

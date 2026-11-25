@@ -102,7 +102,7 @@ internal sealed class VmFixture
         var dialogs = new FakeDialogs();
         var editor = new EditorViewModel(new ScriptCheckService(), s);
         var vm = new MainViewModel(run, new ScriptFileService(), dialogs, s, editor,
-            new PacketsViewModel(editor), new OutputViewModel(editor), new ProblemsViewModel(editor))
+            new PacketsViewModel(editor), new OutputViewModel(editor), new ProblemsViewModel(editor), new FakeTheme())
         {
             UseSimulator = true,
         };
@@ -120,4 +120,18 @@ internal static class Events
     public static FrameSent Tx(int line, int ms, params byte[] b) => new(TestSupport.At(ms), TestSupport.L(line), b);
     public static FrameReceived Rx(int line, int ms, params byte[] b) => new(TestSupport.At(ms), TestSupport.L(line), b, TimeSpan.FromMilliseconds(3));
     public static LineWaiting Wait(int line, int poll, string last) => new(TestSupport.At(0), TestSupport.L(line), poll, last);
+}
+
+internal sealed class FakeTheme : IThemeService
+{
+    public AppThemeMode Mode { get; private set; } = AppThemeMode.System;
+    public bool SystemIsDark { get; set; }
+    public bool IsDark => Mode == AppThemeMode.Dark || (Mode == AppThemeMode.System && SystemIsDark);
+    public event EventHandler? Changed;
+
+    public void SetMode(AppThemeMode mode)
+    {
+        Mode = mode;
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
 }

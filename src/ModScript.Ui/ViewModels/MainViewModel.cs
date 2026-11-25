@@ -50,6 +50,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly IScriptRunService _run;
     private readonly IScriptFileService _files;
     private readonly IDialogService _dialogs;
+    private readonly IThemeService _theme;
     private readonly AppSchedulers _schedulers;
     private readonly CompositeDisposable _subscriptions = new();
     private readonly Stopwatch _clock = new();
@@ -65,8 +66,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         EditorViewModel editor,
         PacketsViewModel packets,
         OutputViewModel output,
-        ProblemsViewModel problems)
+        ProblemsViewModel problems,
+        IThemeService theme)
     {
+        _theme = theme;
+        _theme.Changed += (_, _) => OnPropertyChanged(string.Empty);   // IsDarkTheme / ThemeLabel / ThemeIcon
         _run = run;
         _files = files;
         _dialogs = dialogs;
@@ -107,6 +111,35 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _subscriptions.Add(cmd.ThrownExceptions.Subscribe(ex => Output.Log.Add(OutputKind.Error, ex.Message)));
         return cmd;
     }
+
+    // ───────────── 主題 ─────────────
+
+    public AppThemeMode ThemeMode => _theme.Mode;
+    public bool IsDarkTheme => _theme.IsDark;
+
+    public string ThemeLabel => _theme.Mode switch
+    {
+        AppThemeMode.Light => "淺色",
+        AppThemeMode.Dark => "深色",
+        _ => "跟隨系統",
+    };
+
+    /// <summary>Segoe Fluent Icons：系統 / 太陽 / 月亮。</summary>
+    public string ThemeIcon => _theme.Mode switch
+    {
+        AppThemeMode.Light => "",
+        AppThemeMode.Dark => "",
+        _ => "",
+    };
+
+    /// <summary>跟隨系統 → 淺色 → 深色 → 跟隨系統。</summary>
+    [RelayCommand]
+    private void CycleTheme() => _theme.SetMode(_theme.Mode switch
+    {
+        AppThemeMode.System => AppThemeMode.Light,
+        AppThemeMode.Light => AppThemeMode.Dark,
+        _ => AppThemeMode.System,
+    });
 
     public EditorViewModel Editor { get; }
     public PacketsViewModel Packets { get; }

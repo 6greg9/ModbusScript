@@ -263,3 +263,139 @@ TextDocument 不是視覺元件，放在 ViewModel 可以用 `TextAnchor` 讓斷
 - `FormatResult.LineMap` 記錄原始行 → 新行；GUI 用它把斷點與游標移到對應的行，整份文字以一次取代完成（一次 Ctrl+Z 復原）。執行中不能格式化（編輯器唯讀）。
 - `fmt` 的結束代碼：`--check` 有檔案需要格式化時為 1（與 prettier / black 的慣例一致），語法錯誤 3，參數或檔案錯誤 4。
 - 測試：格式化前後 AST 相同（忽略位置）、冪等、註解完整保留；examples 與文件中的 ` ```mbs ` 範例必須已是格式化後的樣子。
+
+## 錯誤處理
+
+**D-044 `try` / `catch` / `retry`**
+SPEC 第 10 節把 `try { } catch { }` 列為之後的擴充；依使用者要求實作，目的是讓長時間執行的 script 在斷線、逾時後能自己恢復，不必整支結束。
+
+語法：
+
+```
+stmt        : ... | tryStmt | retryStmt ;
+tryStmt     : 'try' block catchClause+ ;
+catchClause : 'catch' (errorKind (',' errorKind)*)? block ;
+errorKind   : ID | 'fail' ;
+retryStmt   : 'retry' ;
+```
+
+- `try`、`catch`、`retry` 成為保留字。既有 script 若用它們當變數名稱，會變成語法錯誤。
+- 每個 `catch` 必須接在前一個區塊的 `}` 後面、同一行（和 `else` 相同）。
+- 不指定類別的 `catch` 攔截所有類別，只能是最後一個。
+
+錯誤類別：所有執行期錯誤（MS3xxx）都可以攔截，並依類別分流，不必記代碼。
+
+| 類別 | 代碼 | 什麼時候發生 |
+|---|---|---|
+| `fail` | MS3001 | 執行到 `fail`（script 自己判定失敗） |
+| `check` | MS3002、MS3003、MS3004 | `expect` 不成立、`wait` 逾時、`while` 逾時：裝置狀態不符預期 |
+| `modbus` | MS3101 | 裝置回 exception response：通訊正常，但裝置拒絕這個請求 |
+| `comm` | MS3102、MS3103、MS3104 | 通訊問題：裝置沒回應、斷線、連不上、尚未連線 |
+| `script` | MS3201–MS3206 | script 本身的錯誤：型別、值範圍、除以 0、位址、寫入唯讀、未宣告變數 |
+| `internal` | MS3999 | interpreter 內部錯誤 |
+
+- 處理斷線用 `catch comm`。不指定類別的 `catch` 也會攔下 `script` 類別；配上 `retry` 時，寫錯的 script 會一直重試同一個錯誤，所以建議都指定類別。
+- MS3301（finally 超時）在結構上無法攔截：它發生時 finally 的取消權杖已經觸發，`catch` 沒有時間可以執行。
+- Stop 不是錯誤，永遠不會進 `catch`；`retry` 也不會讓 Stop 失效。
+- 類別名稱不是保留字，只在 `catch` 後面有意義。新增執行期代碼時，要同時決定它的類別，並更新這張表與 diagnostics.md。
+
+語意：
+
+- `try` 區塊內發生錯誤時，`try` 剩下的陳述句不再執行，由第一個類別相符的 `catch` 處理；處理完從 `try` 陳述句的下一個陳述句繼續。
+- 沒有相符的 `catch` 時，錯誤往外傳：由外層的 `try` 處理；都沒有時 script 失敗，進入 `finally`。
+- `catch` 區塊內發生的錯誤也往外傳，不會被同一個 `try` 的其他 `catch` 攔截。
+- `retry` 只能用在 `catch` 區塊內（含其中巢狀的 `if`、`repeat`），立即結束 `catch`，回到所屬 `try` 區塊的開頭重新執行。
+  - `try` 區塊每次都是新的區塊範圍（D-008）；外層的變數會保留，可以用來計算失敗次數。
+  - `retry` 次數沒有上限；要放棄就在 `catch` 內 `fail`（會往外傳）。
+  - 巢狀 `try` 時，`retry` 回到它所在的 `catch` 所屬的那個 `try`。
+- `break` 可以穿過 `try` / `catch`，跳出外層的迴圈。`retry` 不是迴圈，`catch` 內的 `break` 跳出的是外層的迴圈；沒有外層迴圈時是 MS1107。
+- `try` 可以巢狀，也可以用在 `finally` 內（仍受 5 秒上限）；`finally` 內不可使用 `retry`（MS1111，理由與 `loop` 相同）。
+- `finally` 不變：整支 script 最後執行一次。
+
+錯誤資訊：`catch` 區塊內（含巢狀區塊）有四個唯讀變數。
+
+| 變數 | 型別 | 內容 |
+|---|---|---|
+| `error_kind` | String | 錯誤類別，如 `"comm"` |
+| `error_code` | String | 診斷代碼，如 `"MS3103"` |
+| `error_message` | String | 診斷訊息，與 CLI 顯示的相同 |
+| `error_line` | Int | 發生錯誤的行號 |
+
+- String 新增 `==`、`!=`（只限兩邊都是 String），讓 `if error_code == "MS3103"` 這類判斷可以寫；String 的其他運算仍是 MS3201（D-010）。
+- 在 `catch` 外使用它們 → MS1101（未宣告）。在 `catch` 內用 `let` 指定它們 → MS1114。
+
+連線狀態：
+
+- MS3103（連線錯誤）發生後，interpreter 立即關閉該連線。重新 `connect` 之前的讀寫一律是 MS3104，不會再對壞掉的連線等 timeout。理由：這時 socket / 序列埠已經不能用，留著只會產生難懂的錯誤。
+- 不自動重連。重連的位置與時機要寫在 script 裡，trace 與 GUI 才看得到「何時斷、何時重連」；自動重連會把斷線藏起來。
+- MS3102（逾時）保留連線：逾時不代表連線壞了，RTU 接多個 unit 時，一台沒回應不該連帶斷掉其他台。但下一筆交易前先清空接收緩衝區，避免把遲到的回應當成下一筆的回應。
+- MS3101（例外回應）表示連線正常，不做處理。
+- 拔線通常是 MS3102（逾時），不是 MS3103。`comm` 類別同時涵蓋 MS3102–MS3104，所以拔線、斷線、連不上都由同一個 `catch comm` 處理；把 `connect` 放在 `try` 開頭，每次 `retry` 都會重連。
+- 不提供「是否已連線」的查詢，也不新增 `throw`：
+  - socket 的連線狀態只反映最後一次 I/O 的結果。對方重開機、拔線後，在下一次收發之前它仍然顯示已連線，不能拿來判斷。唯一可靠的檢查是真的送一筆交易，而任何讀寫在壞掉的連線上本來就會丟出 `comm` 類別的錯誤。
+  - `try` 內的 `fail` 可以被攔截（`fail` 類別），所以 `if … { fail "…" }` 就能自己判定失敗並丟出。`expect … else fail "…"` 失敗時仍是 MS3002（`check` 類別），`else fail` 只是把訊息換成自己寫的。
+  - 長時間只有 `delay`、沒有讀寫時，斷線要到下一次讀寫才會發現；需要及早發現時，把長 `delay` 拆短，中間插一個讀取當心跳。
+
+不採用 goto / 標籤：
+
+- `#` 已經是註解（與 `//` 相同），`#標籤` 會改變現有 `# 註解` 的意義，是破壞性變更。另外 ID 只允許英文字母、數字、底線，中文標籤還要改詞法。
+- goto 可以跳進或跳出區塊：跳進 `loop` / `if` / `try` 的中間會遇到未宣告的變數和不存在的迴圈狀態；跳出 `finally` 會破壞「Stop 一定停得下來、finally 一定收尾」的保證。把這些都禁止之後，只剩「跳回所在或外層區塊的某一行」，而這正是 `retry`（回到 `try` 開頭）或外層 `loop` 已經能表達的事。
+- 靜態檢查（MS2002 沒有阻塞的迴圈、MS1101 依原始碼順序判定變數）與 GUI 的迴圈圈數（D-033）都以區塊結構為前提；加入 goto 後，它們都要改成控制流程圖分析。
+
+靜態檢查：
+
+| 代碼 | 嚴重度 | 規則 |
+|---|---|---|
+| MS1111 | Error | （擴充）`finally` 內使用 `retry` |
+| MS1114 | Error | 在 `catch` 內指定 `error_kind`、`error_code`、`error_message`、`error_line` |
+| MS1115 | Error | `catch` 的類別錯誤：未知的類別、同一個 `try` 中重複的類別、不指定類別的 `catch` 不是最後一個 |
+| MS1116 | Error | `retry` 不在 `catch` 區塊內 |
+| MS2004 | Warning | 會重試的 `catch`（含 `retry`，或 `try` 位於迴圈內）裡沒有任何 `delay` 或 `wait`：錯誤若立即發生（例如連線被拒），會變成高速重試 |
+
+事件與顯示：
+
+- 發生錯誤的那一行照常送出 `LineExited(Failed)`。另外新增兩個不可丟棄的事件（D-020）：`ErrorCaught(時間, catch 的位置, 類別, Diagnostic)`、`TryRetried(時間, try 的位置, 第幾次)`。
+- CLI：stderr 印出 `檔名(行,欄): warning MS3103: …（已被第 N 行的 catch 攔截，類別 comm）`，附原始碼行與 `^`；`--trace` 在 catch 行下加上 `CATCH comm MS3103 訊息`，在 try 行下加上 `RETRY #n`。被攔截的錯誤不影響結束代碼。
+- GUI：行狀態沿用 D-033（失敗的行為紅色，下一次成功執行該行就恢復）；`try` 行行尾顯示「重試 N 次」，和迴圈圈數一樣在執行結束時清除；輸出面板加一筆 Warning「已攔截（第 N 行的 catch，類別 comm）：MS3103 …」；編輯器把 `try`、`catch`、`retry` 標成關鍵字。
+- MS3103 的連線關閉在 interpreter 統一處理（任何陳述句以 MS3103 失敗時），所以「回應長度不足」與 TCP 位址無效也會關閉連線。
+- 逾時後清空緩衝區實作在 `NModbusTransport`：逾時（`TimeoutException`，或 TCP 的 `SocketError.TimedOut`）後，下一筆交易前呼叫 `DiscardInBuffer`。測試 `NModbus_AfterTimeout_DiscardsLateResponse` 確認沒有清空時，遲到的回應會造成 transaction id 不符（MS3103）。
+- 測試：`tests/ModScript.Language.Tests/TryCatchTests.cs`（語法、靜態檢查、格式化）、`tests/ModScript.Runtime.Tests/TryCatchTests.cs`（執行期、CLI、NModbus）、`tests/ModScript.Ui.Tests/TryCatchModelTests.cs`。
+
+建議的長時間執行寫法：
+
+```
+let failures = 0
+try {
+    connect tcp "192.168.1.10:502" timeout 2s
+    let failures = 0  // 連上了就把外層的計數歸零（D-008）
+    loop {
+        wait di[0] == ON
+        expect ir[0] < 800
+        coil[0] = ON
+        wait di[0] == OFF
+        coil[0] = OFF
+    }
+} catch comm {
+    let failures = failures + 1
+    log "通訊失敗第 {failures} 次（第 {error_line} 行 {error_code}）：{error_message}"
+    if failures >= 10 {
+        fail "連續 10 次通訊失敗，放棄"
+    }
+    delay 5s
+    retry
+} catch check {
+    log "裝置狀態不符：{error_message}，重新開始"
+    delay 1s
+    retry
+}
+finally {
+    coil[0] = OFF
+}
+```
+
+- 斷線、拔線、連不上 → `catch comm`：記錄、等 5 秒、`retry` 回到 `try` 開頭重連。連續 10 次失敗時 `fail`，這個錯誤往外傳，script 失敗並執行 `finally`。
+- `expect` 不成立 → `catch check`：等 1 秒後從頭再來。
+- 其他類別（例如 `script`）沒有 `catch`，照舊讓 script 失敗。
+- MS1108 依原始碼順序判定，`try` 內的 `connect` 也算，所以不需要在檔案開頭另外 `connect`。從未連上就執行 `finally` 時，其中的寫入是 MS3104，另外回報。
+
+影響範圍：文法、AST、AstBuilder、Analyzer、Interpreter、Formatter（多個 `catch` 子句）、執行事件、CLI 輸出、GUI（行狀態、重試次數、輸出面板）、`skills/modscript/references/`（language、diagnostics）、SPEC 第 9、10 節的「不支援」清單。

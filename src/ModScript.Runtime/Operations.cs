@@ -153,6 +153,7 @@ internal static class Operations
         (BoolValue x, IntValue y) => (x.V ? 1 : 0) == y.V,
         (IntValue x, BoolValue y) => x.V == (y.V ? 1 : 0),
         (DurationValue x, DurationValue y) => x.V == y.V,
+        (StringValue x, StringValue y) => x.V == y.V,   // D-044：只有 == / != 支援字串
         (ArrayValue x, ArrayValue y) => ArrayEqual(x, y),
         _ => null,
     };

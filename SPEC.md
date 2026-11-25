@@ -17,7 +17,7 @@ ModScript 是一個用來操作 Modbus 裝置的腳本語言與執行器。
 
 ### 不做（MVP）
 - 使用者自訂函式、模組 import
-- `try/catch`
+- `try/catch`（之後依使用者要求實作，見 docs/decisions.md D-044）
 - 多個同時連線
 - 自動合併相鄰位址的讀取
 - Modbus slave（伺服端）模式
@@ -317,7 +317,7 @@ WS           : [ \t]+ -> skip ;
 ### 6.3 錯誤處理
 
 - Modbus exception response（如 02 Illegal Data Address）、逾時、斷線 → script 失敗，`Diagnostic` 包含行號、功能碼、exception code。
-- MVP 不重試、不提供 `try/catch`。
+- MVP 不重試、不提供 `try/catch`。（`try` / `catch` / `retry` 已依 docs/decisions.md D-044 實作；仍不自動重試。）
 
 ### 6.4 結束與 finally
 
@@ -479,7 +479,7 @@ modscript run script.mbs [--trace]    # 執行；--trace 顯示行號與封包
 
 ## 10. 之後的擴充（不在 MVP）
 
-- `try { } catch { }`、重試修飾詞
+- `try { } catch { }`（已實作，見 docs/decisions.md D-044）、重試修飾詞
 - 字串插值格式（`{x:X4}`）
 - 相鄰位址讀取自動合併
 - FC22（Mask Write Register）取代 bit 的 read-modify-write

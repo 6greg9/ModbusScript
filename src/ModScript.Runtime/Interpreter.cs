@@ -27,7 +27,8 @@ public sealed record ScriptResult(FinishStatus Status, Diagnostic? Error, Finall
 /// </summary>
 public sealed class Interpreter
 {
-    private enum Flow { Normal, Break }
+    /// <summary>陳述句結束後的流程。Retry 由 catch 內的 retry 產生，一路往外傳到所屬的 try（D-044）。</summary>
+    private enum Flow { Normal, Break, Retry }
 
     private sealed class Scope(Scope? parent)
     {
@@ -186,7 +187,8 @@ public sealed class Interpreter
     {
         foreach (var s in stmts)
         {
-            if (await ExecStmt(s, scope, ct).ConfigureAwait(false) == Flow.Break) return Flow.Break;
+            var flow = await ExecStmt(s, scope, ct).ConfigureAwait(false);
+            if (flow != Flow.Normal) return flow;
         }
         return Flow.Normal;
     }
@@ -203,8 +205,10 @@ public sealed class Interpreter
             Emit(new LineExited(Now, s.Span, LineResult.Ok));
             return flow;
         }
-        catch (ScriptFailureException)
+        catch (ScriptFailureException f)
         {
+            // MS3103 之後連線已不能用，立即關閉；重新 connect 前的讀寫一律 MS3104（D-044）
+            if (f.Diagnostic.Code == RuntimeCodes.ConnectionError) await DropConnection().ConfigureAwait(false);
             Emit(new LineExited(Now, s.Span, LineResult.Failed));
             throw;
         }
@@ -279,10 +283,12 @@ public sealed class Interpreter
                 }
                 return i.Else is { } e ? await ExecBlock(e, scope, ct) : Flow.Normal;
             }
-            case RepeatStmt r: await Repeat(r, scope, ct); return Flow.Normal;
-            case WhileStmt w: await While(w, scope, ct); return Flow.Normal;
-            case LoopStmt l: await Loop(l, scope, ct); return Flow.Normal;
+            case RepeatStmt r: return await Repeat(r, scope, ct);
+            case WhileStmt w: return await While(w, scope, ct);
+            case LoopStmt l: return await Loop(l, scope, ct);
             case BreakStmt: return Flow.Break;
+            case TryStmt t: return await Try(t, scope, ct);
+            case RetryStmt: return Flow.Retry;
         }
         throw new InvalidOperationException($"未處理的陳述句 {s.GetType().Name}");
     }
@@ -359,6 +365,14 @@ public sealed class Interpreter
     private static async ValueTask SafeDispose(IModbusTransport t)
     {
         try { await t.DisposeAsync(); } catch { }
+    }
+
+    private async ValueTask DropConnection()
+    {
+        if (_transport is not { } t) return;
+        _transport = null;
+        t.Frame -= OnFrame;
+        await SafeDispose(t).ConfigureAwait(false);
     }
 
     private void ApplyOption(OptionStmt o)
@@ -452,7 +466,7 @@ public sealed class Interpreter
         }
     }
 
-    private async ValueTask Repeat(RepeatStmt r, Scope scope, CancellationToken ct)
+    private async ValueTask<Flow> Repeat(RepeatStmt r, Scope scope, CancellationToken ct)
     {
         var v = await Eval(r.Count, scope, new EvalContext(r.Span), ct);
         if (v is not IntValue { V: >= 0 } n)
@@ -467,14 +481,17 @@ public sealed class Interpreter
                 var start = Stopwatch.GetTimestamp();
                 _iterations[^1] = (int)Math.Min(i, int.MaxValue);
                 if (r.IndexName is { } name) loopScope.Declare(name, new IntValue(i));
-                if (await ExecBlock(r.Body, loopScope, ct) == Flow.Break) break;
+                var flow = await ExecBlock(r.Body, loopScope, ct);
+                if (flow == Flow.Break) break;
+                if (flow == Flow.Retry) return flow;
                 await IterationGuard(start, ct);
             }
         }
         finally { _iterations.RemoveAt(_iterations.Count - 1); }
+        return Flow.Normal;
     }
 
-    private async ValueTask While(WhileStmt w, Scope scope, CancellationToken ct)
+    private async ValueTask<Flow> While(WhileStmt w, Scope scope, CancellationToken ct)
     {
         TimeSpan? timeout = w.Timeout is null ? null : await EvalDuration(w.Timeout, scope, new EvalContext(w.Span), ct, "timeout");
         var sw = Stopwatch.StartNew();
@@ -490,14 +507,17 @@ public sealed class Interpreter
                 var c = await Eval(w.Condition, scope, new EvalContext(w.Span), ct);
                 if (!Operations.Truthy(c, w.Condition.Span)) break;
                 _iterations[^1] = i;
-                if (await ExecBlock(w.Body, scope, ct) == Flow.Break) break;
+                var flow = await ExecBlock(w.Body, scope, ct);
+                if (flow == Flow.Break) break;
+                if (flow == Flow.Retry) return flow;
                 await IterationGuard(start, ct);
             }
         }
         finally { _iterations.RemoveAt(_iterations.Count - 1); }
+        return Flow.Normal;
     }
 
-    private async ValueTask Loop(LoopStmt l, Scope scope, CancellationToken ct)
+    private async ValueTask<Flow> Loop(LoopStmt l, Scope scope, CancellationToken ct)
     {
         _iterations.Add(0);
         try
@@ -506,11 +526,60 @@ public sealed class Interpreter
             {
                 var start = Stopwatch.GetTimestamp();
                 _iterations[^1] = i;
-                if (await ExecBlock(l.Body, scope, ct) == Flow.Break) break;
+                var flow = await ExecBlock(l.Body, scope, ct);
+                if (flow == Flow.Break) break;
+                if (flow == Flow.Retry) return flow;
                 await IterationGuard(start, ct);
             }
         }
         finally { _iterations.RemoveAt(_iterations.Count - 1); }
+        return Flow.Normal;
+    }
+
+    // ───────────── try / catch / retry（D-044） ─────────────
+
+    private async ValueTask<Flow> Try(TryStmt t, Scope scope, CancellationToken ct)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            var start = Stopwatch.GetTimestamp();
+            ScriptFailureException caught;
+            CatchClause clause;
+            ErrorKind kind;
+            try
+            {
+                // try 區塊內的 Break 與「回到外層 try」的 Retry 都直接往外傳
+                return await ExecBlock(t.Body, scope, ct).ConfigureAwait(false);
+            }
+            catch (ScriptFailureException f) when (Match(t, f.Diagnostic) is { } m)
+            {
+                (caught, clause, kind) = (f, m.Clause, m.Kind);
+            }
+
+            Emit(new ErrorCaught(Now, clause.Span, kind, caught.Diagnostic));
+
+            var catchScope = new Scope(scope);
+            var d = caught.Diagnostic;
+            catchScope.Declare("error_kind", new StringValue(kind.Keyword()));
+            catchScope.Declare("error_code", new StringValue(d.Code));
+            catchScope.Declare("error_message", new StringValue(d.Message));
+            catchScope.Declare("error_line", new IntValue(d.Span.StartLine));
+
+            // catch 內的錯誤往外傳，不會被同一個 try 的其他 catch 攔截
+            var flow = await ExecBlock(clause.Body, catchScope, ct).ConfigureAwait(false);
+            if (flow != Flow.Retry) return flow;
+
+            Emit(new TryRetried(Now, t.Span, attempt));
+            await IterationGuard(start, ct);
+        }
+    }
+
+    private static (CatchClause Clause, ErrorKind Kind)? Match(TryStmt t, Diagnostic d)
+    {
+        if (RuntimeCodes.KindOf(d.Code) is not { } kind) return null;
+        foreach (var c in t.Catches)
+            if (c.CatchesAll || c.Kinds.Any(k => k.Kind == kind)) return (c, kind);
+        return null;
     }
 
     // ───────────────────────── 運算式 ─────────────────────────

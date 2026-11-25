@@ -9,6 +9,7 @@ namespace ModScript.Runtime.Transport;
 /// 以 NModbus 實作的 transport。原始封包由包在 NModbus 外層的 <see cref="CapturingStreamResource"/> 攔截：
 /// Write 即為 TX；一次交易期間的所有 Read 合併為 RX（TCP 含 MBAP，RTU 含 CRC）。
 /// 不重試（Retries = 0）。進行中的交易不會被 Stop 中斷，最長等到 timeout（見 docs/decisions.md）。
+/// 逾時後的下一筆交易開始前先清空接收緩衝區（D-044）。
 /// </summary>
 public sealed class NModbusTransport : IModbusTransport
 {
@@ -17,6 +18,7 @@ public sealed class NModbusTransport : IModbusTransport
     private CapturingStreamResource? _stream;
     private IModbusMaster? _master;
     private IDisposable? _owned;
+    private bool _discardBeforeNext;
 
     /// <param name="streamFactory">
     /// 自訂底層串流（測試用的 in-memory serial 等）。null 時 TCP 用 TcpClient、RTU 用 System.IO.Ports.SerialPort。
@@ -75,6 +77,12 @@ public sealed class NModbusTransport : IModbusTransport
         try
         {
             ct.ThrowIfCancellationRequested();
+            if (_discardBeforeNext)
+            {
+                // 上一筆逾時：遲到的回應可能還在緩衝區，先清掉，避免被當成這一筆的回應（D-044）
+                _discardBeforeNext = false;
+                try { _stream!.DiscardInBuffer(); } catch { /* 清不掉時交給這一筆交易自己報錯 */ }
+            }
             _stream!.BeginTransaction();
             try
             {
@@ -87,7 +95,13 @@ public sealed class NModbusTransport : IModbusTransport
             }
             catch (IOException ex) when (ex.InnerException is SocketException { SocketErrorCode: SocketError.TimedOut })
             {
+                _discardBeforeNext = true;
                 throw new TimeoutException(ex.Message, ex);
+            }
+            catch (TimeoutException)
+            {
+                _discardBeforeNext = true;
+                throw;
             }
             finally
             {

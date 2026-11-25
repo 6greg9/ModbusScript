@@ -22,8 +22,25 @@ public enum BinaryOp
     And, Or,
 }
 
+/// <summary>catch 可指定的錯誤類別（D-044）。執行期代碼與類別的對應在 Runtime 的 RuntimeCodes.KindOf。</summary>
+public enum ErrorKind { Fail, Check, Modbus, Comm, Script, Internal }
+
 public static class AstExtensions
 {
+    public static string Keyword(this ErrorKind k) => k.ToString().ToLowerInvariant();
+
+    /// <summary>catch 後面的類別名稱 → 類別；未知名稱回傳 null。</summary>
+    public static ErrorKind? ParseErrorKind(string name) => name switch
+    {
+        "fail" => ErrorKind.Fail,
+        "check" => ErrorKind.Check,
+        "modbus" => ErrorKind.Modbus,
+        "comm" => ErrorKind.Comm,
+        "script" => ErrorKind.Script,
+        "internal" => ErrorKind.Internal,
+        _ => null,
+    };
+
     public static int RegisterCount(this DataType t) => t switch
     {
         DataType.U16 or DataType.I16 => 1,
@@ -112,6 +129,19 @@ public sealed record WhileStmt(Expr Condition, Expr? Timeout, Block Body, Source
 public sealed record LoopStmt(Block Body, SourceSpan Span) : Stmt(Span);
 
 public sealed record BreakStmt(SourceSpan Span) : Stmt(Span);
+
+/// <summary>catch 後面列出的一個類別。名稱未知時 Kind 為 null（Analyzer 回報 MS1115）。</summary>
+public sealed record CatchKindRef(string Name, ErrorKind? Kind, SourceSpan Span) : Node(Span);
+
+/// <summary>一個 catch 子句。Kinds 為空表示攔截所有類別。Span 從 catch 關鍵字開始。</summary>
+public sealed record CatchClause(IReadOnlyList<CatchKindRef> Kinds, Block Body, SourceSpan Span) : Node(Span)
+{
+    public bool CatchesAll => Kinds.Count == 0;
+}
+
+public sealed record TryStmt(Block Body, IReadOnlyList<CatchClause> Catches, SourceSpan Span) : Stmt(Span);
+
+public sealed record RetryStmt(SourceSpan Span) : Stmt(Span);
 
 // ───────────────────────── 運算式 ─────────────────────────
 

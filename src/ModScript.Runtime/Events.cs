@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using ModScript.Language;
+using ModScript.Language.Ast;
 using ModScript.Runtime.Transport;
 
 namespace ModScript.Runtime;
@@ -21,6 +22,10 @@ public sealed record FrameSent(DateTimeOffset Time, SourceSpan Span, byte[] Byte
 public sealed record FrameReceived(DateTimeOffset Time, SourceSpan Span, byte[] Bytes, TimeSpan Elapsed) : ExecEvent(Time);
 public sealed record LogEmitted(DateTimeOffset Time, SourceSpan Span, string Message) : ExecEvent(Time);
 public sealed record Paused(DateTimeOffset Time, SourceSpan Span, PauseReason Reason) : ExecEvent(Time);
+/// <summary>try 攔截到錯誤（D-044）。CatchSpan 為處理它的 catch 子句；Kind 為錯誤本身的類別。</summary>
+public sealed record ErrorCaught(DateTimeOffset Time, SourceSpan CatchSpan, ErrorKind Kind, Diagnostic Error) : ExecEvent(Time);
+/// <summary>catch 執行 retry，回到 try 開頭（Attempt 從 1 起算）。</summary>
+public sealed record TryRetried(DateTimeOffset Time, SourceSpan TrySpan, int Attempt) : ExecEvent(Time);
 public sealed record ScriptFinished(DateTimeOffset Time, FinishStatus Status, Diagnostic? Error, FinallyResult? Finally) : ExecEvent(Time);
 
 /// <summary>

@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using ModScript.Language;
+using ModScript.Language.Ast;
 using ModScript.Runtime;
 
 namespace ModScript.Ui.Core.Models;
@@ -56,6 +57,10 @@ public sealed class OutputLog
                 break;
             case LogEmitted l:
                 Add(OutputKind.Log, l.Message, l.Span.StartLine, l.Time);
+                break;
+            case ErrorCaught c:
+                Add(OutputKind.Warning, $"已攔截（第 {c.CatchSpan.StartLine} 行的 catch，類別 {c.Kind.Keyword()}）：{Describe(c.Error)}",
+                    c.Error.Span.StartLine, c.Time);
                 break;
             case ScriptFinished f:
                 switch (f.Status)

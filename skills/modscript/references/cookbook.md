@@ -129,6 +129,33 @@ loop {
 }
 ```
 
+## 長時間監看，斷線自動重連
+
+`connect` 放在 `try` 開頭，斷線、拔線、連不上都會進 `catch comm`，等 5 秒後 `retry` 重連。連續失敗太多次就 `fail` 放棄。
+
+```mbs
+let failures = 0
+try {
+    connect tcp "192.168.1.10:502" timeout 2s
+    let failures = 0
+    loop {
+        log "壓力 = {ir[0]:f32} bar"
+        delay 1s
+    }
+} catch comm {
+    let failures = failures + 1
+    log "通訊中斷（第 {failures} 次，{error_code}）：{error_message}"
+    if failures >= 60 {
+        fail "連續 60 次通訊失敗"
+    }
+    delay 5s
+    retry
+} catch {
+    log "未預期的錯誤 {error_kind} {error_code}（第 {error_line} 行）：{error_message}"
+    fail "停止執行"
+}
+```
+
 ## 有時間上限的條件迴圈
 
 ```mbs

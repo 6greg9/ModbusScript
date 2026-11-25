@@ -17,12 +17,22 @@ public sealed class Analyzer
         ["write_mode"] = ["auto", "fc16"],
     };
 
+    /// <summary>catch 區塊內的唯讀錯誤變數（D-044）。</summary>
+    public static readonly IReadOnlyList<(string Name, StaticType Type)> ErrorVariables =
+    [
+        ("error_kind", StaticType.String),
+        ("error_code", StaticType.String),
+        ("error_message", StaticType.String),
+        ("error_line", StaticType.Int),
+    ];
+
     private sealed class VarInfo
     {
         public required string Name;
         public required SourceSpan DeclSpan;
         public bool Used;
         public StaticType Type;
+        public bool ReadOnly;
     }
 
     private readonly List<Diagnostic> _diags = new();
@@ -30,6 +40,7 @@ public sealed class Analyzer
     private bool _connected;
     private bool _oneBased;
     private int _loopDepth;
+    private int _catchDepth;
     private bool _inFinally;
 
     public static IReadOnlyList<Diagnostic> Analyze(ScriptNode script)
@@ -120,6 +131,11 @@ public sealed class Analyzer
                 break;
             case LetStmt l:
                 CheckExpr(l.Value);
+                if (Lookup(l.Name) is { ReadOnly: true })
+                {
+                    Error(DiagnosticCodes.AssignToErrorVariable, $"{l.Name} 是 catch 內的唯讀錯誤變數，不能指定", l.NameSpan);
+                    break;
+                }
                 Declare(l.Name, l.NameSpan, TypeOf(l.Value));
                 break;
             case WaitStmt w:
@@ -184,8 +200,73 @@ public sealed class Analyzer
                 if (_loopDepth == 0)
                     Error(DiagnosticCodes.BreakOutsideLoop, "break 必須在 repeat / while / loop 內", b.Span);
                 break;
+            case TryStmt t: Try(t); break;
+            case RetryStmt r:
+                if (_catchDepth == 0)
+                    Error(DiagnosticCodes.RetryOutsideCatch, "retry 必須在 catch 區塊內", r.Span);
+                else if (_inFinally)
+                    Error(DiagnosticCodes.InvalidInFinally, "finally 內不可使用 retry", r.Span);
+                break;
         }
     }
+
+    // ───────────── try / catch（D-044） ─────────────
+
+    private void Try(TryStmt t)
+    {
+        BlockScoped(t.Body);
+
+        var seen = new HashSet<ErrorKind>();
+        for (int i = 0; i < t.Catches.Count; i++)
+        {
+            var c = t.Catches[i];
+            if (c.CatchesAll && i != t.Catches.Count - 1)
+                Error(DiagnosticCodes.InvalidCatchKind, "不指定類別的 catch 會攔截所有錯誤，必須是最後一個", c.Span);
+            foreach (var k in c.Kinds)
+            {
+                if (k.Kind is not { } kind)
+                    Error(DiagnosticCodes.InvalidCatchKind,
+                        $"未知的錯誤類別 '{k.Name}'（可用：{string.Join(", ", Enum.GetValues<ErrorKind>().Select(e => e.Keyword()))}）", k.Span);
+                else if (!seen.Add(kind))
+                    Error(DiagnosticCodes.InvalidCatchKind, $"錯誤類別 '{k.Name}' 在這個 try 中重複", k.Span);
+            }
+
+            if ((_loopDepth > 0 || RetriesThisTry(c.Body.Statements)) && !c.Body.Statements.Any(HasDelayOrWait))
+                Warn(DiagnosticCodes.RetryWithoutDelay,
+                    "這個 catch 會重試，但裡面沒有 delay 或 wait；錯誤立即發生時（例如連線被拒）會變成高速重試", c.Span);
+
+            _catchDepth++;
+            PushScope();
+            foreach (var (name, type) in ErrorVariables)
+                _scopes[^1][name] = new VarInfo { Name = name, DeclSpan = c.Span, Type = type, Used = true, ReadOnly = true };
+            BlockScoped(c.Body);
+            PopScope();
+            _catchDepth--;
+        }
+    }
+
+    /// <summary>陳述句中是否有回到「這個」try 的 retry（巢狀 try 的 catch 內的 retry 屬於那個 try）。</summary>
+    private static bool RetriesThisTry(IReadOnlyList<Stmt> stmts) => stmts.Any(s => s switch
+    {
+        RetryStmt => true,
+        IfStmt i => i.Branches.Any(b => RetriesThisTry(b.Body.Statements)) || (i.Else is { } e && RetriesThisTry(e.Statements)),
+        RepeatStmt r => RetriesThisTry(r.Body.Statements),
+        WhileStmt w => RetriesThisTry(w.Body.Statements),
+        LoopStmt l => RetriesThisTry(l.Body.Statements),
+        TryStmt t => RetriesThisTry(t.Body.Statements),
+        _ => false,
+    });
+
+    private static bool HasDelayOrWait(Stmt s) => s switch
+    {
+        DelayStmt or WaitStmt => true,
+        IfStmt i => i.Branches.Any(b => b.Body.Statements.Any(HasDelayOrWait)) || (i.Else?.Statements.Any(HasDelayOrWait) ?? false),
+        RepeatStmt r => r.Body.Statements.Any(HasDelayOrWait),
+        WhileStmt w => w.Body.Statements.Any(HasDelayOrWait),
+        LoopStmt l => l.Body.Statements.Any(HasDelayOrWait),
+        TryStmt t => t.Body.Statements.Any(HasDelayOrWait) || t.Catches.Any(c => c.Body.Statements.Any(HasDelayOrWait)),
+        _ => false,
+    };
 
     private void Connect(ConnectStmt c)
     {
@@ -388,6 +469,7 @@ public sealed class Analyzer
         RepeatStmt r => ContainsRead(r.Count) || r.Body.Statements.Any(IsBlocking),
         WhileStmt w => ContainsRead(w.Condition) || w.Body.Statements.Any(IsBlocking),
         LoopStmt l => l.Body.Statements.Any(IsBlocking),
+        TryStmt t => t.Body.Statements.Any(IsBlocking) || t.Catches.Any(c => c.Body.Statements.Any(IsBlocking)),
         _ => false,
     };
 

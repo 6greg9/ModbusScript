@@ -39,9 +39,9 @@ finally {
 | 名稱 | `[a-zA-Z_][a-zA-Z_0-9]*`，區分大小寫；不能用關鍵字 |
 
 **保留字**（不能當變數名）：
-`connect tcp rtu unit timeout option let wait every else fail delay expect log if repeat as while loop break finally not and or coil di hr ir u16 i16 u32 i32 f32 f64 ON OFF true false`
+`connect tcp rtu unit timeout option let wait every else fail delay expect log if repeat as while loop break try catch retry finally not and or coil di hr ir u16 i16 u32 i32 f32 f64 ON OFF true false`
 
-> `baud`、`parity`、`stopbits` 與 option 的 key 不是保留字。
+> `baud`、`parity`、`stopbits`、option 的 key、`catch` 的類別名稱（`comm`、`check` 等）不是保留字。
 
 ### 區塊的寫法
 
@@ -141,7 +141,7 @@ PLC 手冊常寫 `40001`、`30001`、`10001`、`00001`。對應方式：
 | Bool | `ON` `OFF` `true` `false`、比較結果、coil/di 讀取 |
 | Duration | 時間字面值 |
 | Array | 範圍讀取、陣列字面值 `[a, b, c]` |
-| String | 字串字面值，**只能**用在 `log`、`fail`、`connect`、插值 |
+| String | 字串字面值、`catch` 內的 `error_kind` / `error_code` / `error_message`。**只能**用在 `log`、`fail`、`connect`、插值，以及字串之間的 `==` / `!=` |
 
 ### 運算子（優先順序由高到低）
 
@@ -162,7 +162,7 @@ PLC 手冊常寫 `40001`、`30001`、`10001`、`00001`。對應方式：
 ### 型別規則
 
 - Int 與 Float 混合運算得 Float。整數溢位、整數除以 0 → 失敗。浮點除以 0 依 IEEE（Infinity）。
-- `==` / `!=`：Bool 和 Int 可以互比（`coil[0] == 1`、`hr[0].3 == ON` 都可以）；陣列逐元素比較。
+- `==` / `!=`：Bool 和 Int 可以互比（`coil[0] == 1`、`hr[0].3 == ON` 都可以）；陣列逐元素比較；字串和字串比較內容（`error_code == "MS3103"`）。
 - `<` 等大小比較：只能比數值與數值、時間與時間。
 - 條件（`if`、`wait`、`while`、`expect`、`and`、`or`、`not`）只接受 Bool 或 Int（非 0 為真），Float 會失敗。
 - Duration：可以加減 Duration、乘除數值（`500ms * 2`）、和 Duration 比較。
@@ -194,6 +194,8 @@ PLC 手冊常寫 `40001`、`30001`、`10001`、`00001`。對應方式：
 | `while cond [timeout T] { }` | 條件迴圈；超過 timeout → 失敗 |
 | `loop { }` | 無窮迴圈；只能用 `break`、`fail` 或外部 Stop 結束 |
 | `break` | 跳出最內層迴圈 |
+| `try { } catch [類別, ...] { } ...` | 攔截區塊內的執行期錯誤；見第 8 節 |
+| `retry` | 只能用在 `catch` 內：回到所屬 `try` 的開頭重新執行 |
 | `finally { }` | 只能有一個，必須在檔案**最後**；見第 7 節 |
 
 - 一個 script 只有一條連線；新的 `connect` 會關掉前一條。
@@ -265,16 +267,101 @@ script 以 **Completed**（跑完）、**Failed**（`fail`、`expect`/`wait`/`wh
 - 先取消主程式（含進行中的 `delay`/`wait`），再用新的取消權杖執行 finally。
 - 時間上限 5 秒，超過即中止並回報。
 - finally 內的錯誤不會蓋掉原本的結束狀態，另外回報。
-- finally 內**不可**使用 `loop`、`while`、沒有 timeout 的 `wait`（MS1111）。
+- finally 內**不可**使用 `loop`、`while`、沒有 timeout 的 `wait`、`retry`（MS1111）。可以用 `try`。
 - finally 期間不會因為斷點、單步而停下。
 
 **用途**：把裝置恢復到安全狀態（關掉啟動命令、清除寫入的旗標）。任何會改變裝置狀態的 script 都應該有 finally。
 
-Modbus 錯誤（exception response、逾時、斷線）一律讓 script 失敗；**沒有重試、沒有 try/catch**。
+整支 script 只有一個 finally，在最後執行一次；它不會「跳回」主程式。錯誤發生後要繼續執行，用第 8 節的 `try` / `catch`。
 
 ---
 
-## 8. 讀取的時機與快取
+## 8. 錯誤處理：try / catch / retry
+
+沒有 `try` 時，任何執行期錯誤（MS3xxx）都會讓 script 失敗。寫在 `try` 區塊內的錯誤，可以由 `catch` 依**類別**處理：
+
+| 類別 | 代碼 | 什麼時候 |
+|---|---|---|
+| `fail` | MS3001 | 執行到 `fail` |
+| `check` | MS3002–MS3004 | `expect` 不成立、`wait` / `while` 逾時（含 `else fail "…"`） |
+| `modbus` | MS3101 | 裝置回 exception response（通訊正常，但裝置拒絕） |
+| `comm` | MS3102–MS3104 | 通訊問題：沒回應、斷線、連不上、尚未連線 |
+| `script` | MS3201–MS3206 | script 本身的錯誤（型別、範圍、位址…） |
+| `internal` | MS3999 | 內部錯誤 |
+
+```mbs
+connect tcp "127.0.0.1"
+try {
+    hr[0] = 1
+    expect hr[1] == 1
+} catch comm {
+    log "通訊失敗：{error_message}"
+} catch check, fail {
+    log "狀態不符（第 {error_line} 行）"
+} catch {
+    log "其他錯誤 {error_kind} {error_code}"
+}
+```
+
+規則：
+
+- 錯誤發生時，`try` 剩下的陳述句不再執行，由**第一個類別相符**的 `catch` 處理，然後從 `try` 的下一行繼續。
+- 不寫類別的 `catch` 攔截所有類別，只能放在**最後**（攔下前面沒接到的）。它也會攔下 `script` 類別，所以不建議在它裡面 `retry`。
+- 沒有相符的 `catch` → 錯誤往外傳（外層的 `try`，最後是 script 失敗、執行 finally）。
+- `catch` 內發生的錯誤也往外傳，不會被同一個 `try` 的其他 `catch` 攔截。在 `catch` 內 `fail` 就是「放棄」。
+- 每個 `catch` 必須寫成 `} catch … {`（和 `}` 同一行），`try` 至少要有一個 `catch`。
+- Stop 不是錯誤，不會進 `catch`；`retry` 也不會讓 Stop 失效。MS3301（finally 超時）無法攔截。
+- `break` 可以穿過 `try` / `catch`，跳出外層迴圈。
+
+`catch` 內（含巢狀區塊）有四個**唯讀**變數（指定它們是 MS1114）：
+
+| 變數 | 型別 | 內容 |
+|---|---|---|
+| `error_kind` | String | 類別，如 `"comm"` |
+| `error_code` | String | 代碼，如 `"MS3103"` |
+| `error_message` | String | 訊息 |
+| `error_line` | Int | 發生錯誤的行號 |
+
+**`retry`**：只能寫在 `catch` 內（MS1116），回到所屬 `try` 的開頭重新執行。`try` 區塊每次都是新的區塊範圍，外層變數會保留，可以用來計算次數。次數沒有上限；要放棄就在 `catch` 內 `fail`。會重試的 `catch` 裡一定要有 `delay` 或 `wait`，否則警告 MS2004。
+
+**斷線後的連線**：
+
+- MS3103（斷線、連不上）後連線**立即關閉**，重新 `connect` 前的讀寫都是 MS3104。不會自動重連。
+- MS3102（逾時）保留連線，下一筆交易前清空接收緩衝區。拔線通常是 MS3102，不是 MS3103。
+- 所以長時間執行的寫法是：**把 `connect` 放在 `try` 開頭**，`catch comm` 等一下再 `retry`，不管是哪種通訊錯誤都會重連。
+
+```mbs
+let failures = 0
+try {
+    connect tcp "192.168.1.10:502" timeout 2s
+    let failures = 0                // 連上就把外層的計數歸零
+    loop {
+        wait di[0] == ON
+        coil[0] = ON
+        wait di[0] == OFF
+        coil[0] = OFF
+    }
+} catch comm {
+    let failures = failures + 1
+    log "通訊失敗第 {failures} 次：{error_code} {error_message}"
+    if failures >= 10 {
+        fail "連續 10 次通訊失敗，放棄"
+    }
+    delay 5s
+    retry
+}
+finally {
+    coil[0] = OFF
+}
+```
+
+- 沒有「是否已連線」的查詢：連線狀態只有真的送一筆交易才知道，而在壞掉的連線上讀寫本來就會丟出 `comm` 類別的錯誤。
+- 長時間只有 `delay`、沒有讀寫時，斷線要到下一次讀寫才會發現；需要及早發現就把 `delay` 拆短，中間插一個讀取當心跳。
+- 被攔截的錯誤：CLI 以 warning 印到 stderr（不影響結束代碼），`--trace` 顯示 `CATCH` / `RETRY`；GUI 的輸出面板顯示「已攔截」，`try` 行顯示「重試 N 次」。
+
+---
+
+## 9. 讀取的時機與快取
 
 - 位址**出現在運算式中就是讀取**，每次求值都會送封包。
 - 同一個陳述句的一次求值中，相同的 `(unit, 空間, 起點, 長度, 型別)` 只讀一次：`let a = hr[0] + hr[0]` 只送一次 FC03。`hr[0].1` 與 `hr[0].2` 共用同一次讀取。
@@ -284,6 +371,6 @@ Modbus 錯誤（exception response、逾時、斷線）一律讓 script 失敗�
 
 ---
 
-## 9. 不支援的功能
+## 10. 不支援的功能
 
-使用者自訂函式、import、`try/catch`、重試、多條同時連線、格式字串、字串變數、陣列索引 / 長度、FC22 mask write、Modbus slave 模式。需要這些時請告訴使用者目前做不到，並提出替代寫法（例如用 `repeat` 展開、用多個 `let`）。
+使用者自訂函式、import、goto / 標籤（用 `retry` 或外層 `loop`）、自動重試或自動重連（用 `try` / `catch` + `retry` 自己寫）、多條同時連線、格式字串、字串變數、陣列索引 / 長度、FC22 mask write、Modbus slave 模式。需要這些時請告訴使用者目前做不到，並提出替代寫法（例如用 `repeat` 展開、用多個 `let`）。

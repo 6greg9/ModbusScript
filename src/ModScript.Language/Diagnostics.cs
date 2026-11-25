@@ -49,7 +49,11 @@ public static class DiagnosticCodes
     public const string InvalidInFinally = "MS1111";
     public const string InvalidConnectOption = "MS1112";
     public const string InvalidModifierCombination = "MS1113";
+    public const string AssignToErrorVariable = "MS1114";
+    public const string InvalidCatchKind = "MS1115";
+    public const string RetryOutsideCatch = "MS1116";
     public const string WhileTrue = "MS2001";
     public const string LoopWithoutBlocking = "MS2002";
     public const string UnusedVariable = "MS2003";
+    public const string RetryWithoutDelay = "MS2004";
 }

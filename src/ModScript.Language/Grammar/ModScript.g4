@@ -1,6 +1,6 @@
 grammar ModScript;
 
-// 與 SPEC.md 第 5 節相同，差異記錄於 docs/decisions.md（D-001、D-002）。
+// 與 SPEC.md 第 5 節相同，差異記錄於 docs/decisions.md（D-001、D-002、D-044）。
 
 // ================= parser =================
 script       : NL* (stmt (NL+ stmt)*)? NL* (finallyBlock NL*)? EOF ;
@@ -11,6 +11,7 @@ stmt         : connectStmt | unitStmt | optionStmt
              | writeStmt   | letStmt
              | waitStmt    | delayStmt | expectStmt | failStmt | logStmt
              | ifStmt      | repeatStmt | whileStmt | loopStmt | breakStmt
+             | tryStmt     | retryStmt
              ;
 
 connectStmt  : 'connect' transport=('tcp' | 'rtu') STRING connOpt* ;
@@ -32,6 +33,12 @@ repeatStmt   : 'repeat' expr ('as' ID)? block ;
 whileStmt    : 'while' expr ('timeout' expr)? block ;
 loopStmt     : 'loop' block ;
 breakStmt    : 'break' ;
+
+// try / catch / retry（D-044）。類別名稱是否有效由 Analyzer 檢查（MS1115）
+tryStmt      : 'try' block catchClause+ ;
+catchClause  : 'catch' (errorKind (',' errorKind)*)? block ;
+errorKind    : ID | 'fail' ;
+retryStmt    : 'retry' ;
 
 regRef       : space=('coil' | 'di' | 'hr' | 'ir')
                '[' expr ('..' expr)? ']'

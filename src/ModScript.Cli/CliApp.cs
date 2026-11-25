@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using ModScript.Language;
+using ModScript.Language.Ast;
 using ModScript.Runtime;
 using ModScript.Runtime.Transport;
 
@@ -104,7 +105,17 @@ public sealed class CliApp(TextWriter stdout, TextWriter stderr)
         var printer = new TracePrinter(stdout, lines, trace);
         var consume = Task.Run(async () =>
         {
-            await foreach (var e in interp.Events.ReadAllAsync()) printer.Print(e);
+            await foreach (var e in interp.Events.ReadAllAsync())
+            {
+                printer.Print(e);
+                // 被 try 攔截的錯誤以 warning 印到 stderr，不影響結束代碼（D-044）
+                if (e is ErrorCaught c)
+                    PrintDiagnostic(path, c.Error with
+                    {
+                        Severity = Severity.Warning,
+                        Message = $"{c.Error.Message}（已被第 {c.CatchSpan.StartLine} 行的 catch 攔截，類別 {c.Kind.Keyword()}）",
+                    }, lines);
+            }
         });
         var result = await interp.RunAsync();
         await consume;
@@ -282,6 +293,14 @@ public sealed class TracePrinter(TextWriter output, string[] sourceLines, bool t
                 break;
             case LogEmitted log:
                 output.WriteLine(log.Message);
+                break;
+            case ErrorCaught c when trace:
+                EnsureHeader(c.Time, c.CatchSpan.StartLine);
+                output.WriteLine($"{Indent}CATCH {c.Kind.Keyword()} {c.Error.Code} {c.Error.Message}");
+                break;
+            case TryRetried r when trace:
+                EnsureHeader(r.Time, r.TrySpan.StartLine);
+                output.WriteLine($"{Indent}RETRY #{r.Attempt}");
                 break;
         }
     }

@@ -83,7 +83,9 @@ internal sealed class AstBuilder
                 SpanOf(c)),
             P.LoopStmtContext c => new LoopStmt(BuildBlock(c.block()), SpanOf(c)),
             P.BreakStmtContext c => new BreakStmt(SpanOf(c)),
-            _ => throw new InvalidOperationException($"未處理的陳述句 {child.GetType().Name}"),
+            P.TryStmtContext c => BuildTry(c),
+            P.RetryStmtContext c => new RetryStmt(SpanOf(c)),
+            _ =>throw new InvalidOperationException($"未處理的陳述句 {child.GetType().Name}"),
         };
     }
 
@@ -149,6 +151,15 @@ internal sealed class AstBuilder
             break;
         }
         return new IfStmt(branches, elseBlock, SpanOf(c));
+    }
+
+    private TryStmt BuildTry(P.TryStmtContext c)
+    {
+        var catches = c.catchClause().Select(cc => new CatchClause(
+            cc.errorKind().Select(k => new CatchKindRef(k.GetText(), AstExtensions.ParseErrorKind(k.GetText()), SpanOf(k))).ToList(),
+            BuildBlock(cc.block()),
+            SpanOf(cc))).ToList();
+        return new TryStmt(BuildBlock(c.block()), catches, SpanOf(c));
     }
 
     // ───────────── expressions ─────────────

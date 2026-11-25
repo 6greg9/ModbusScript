@@ -1,0 +1,28 @@
+// 長時間監看：無窮迴圈 + 斷線自動重連
+//   modscript run examples/reconnect_monitor.mbs --log
+// 斷線、拔線、連不上都會進 catch comm：記錄原因、等 3 秒、retry 回到 try 開頭重新連線。
+// 連續失敗 20 次就放棄；按停止（Ctrl+C）時執行 finally。
+
+let failures = 0
+try {
+    connect tcp "192.168.1.10:502" timeout 1s
+    log "已連線"
+    let failures = 0                // 連上了就把失敗次數歸零
+    loop {
+        let count = hr[0]
+        log "計數 {count}，溫度 {ir[0]:f32}"
+        hr[10] = 1                  // 心跳：讓 PLC 知道監看程式還活著
+        delay 1s
+    }
+} catch comm {
+    let failures = failures + 1
+    log "通訊失敗第 {failures} 次（{error_code}）：{error_message}"
+    if failures >= 20 {
+        fail "連續 20 次通訊失敗，放棄"
+    }
+    delay 3s
+    retry
+}
+finally {
+    log "監看結束"
+}

@@ -5,12 +5,12 @@
 
 let failures = 0
 try {
-    connect tcp "192.168.1.10:502" timeout 1s
+    connect tcp "192.168.1.87:502" unit 1 timeout 1s
     log "已連線"
     let failures = 0                // 連上了就把失敗次數歸零
     loop {
         let count = hr[0]
-        log "計數 {count}，溫度 {ir[0]:f32}"
+        log "計數 {count}，溫度 {hr[0]:f32}"
         hr[10] = 1                  // 心跳：讓 PLC 知道監看程式還活著
         delay 1s
     }

@@ -153,7 +153,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsIdle), nameof(StateText))]
-    [NotifyCanExecuteChangedFor(nameof(NewCommand), nameof(OpenCommand))]
+    [NotifyCanExecuteChangedFor(nameof(NewCommand), nameof(OpenCommand), nameof(FormatCommand))]
     private RunState _runState;
 
     [ObservableProperty]
@@ -336,6 +336,25 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             else if (c == '#' || (c == '/' && i + 1 < line.Length && line[i + 1] == '/')) return line[..i];
         }
         return line;
+    }
+
+    // ───────────── 格式化 ─────────────
+
+    /// <summary>格式化（Ctrl+Shift+F）。caretLine 由 View 傳入，格式化後游標停在對應的行。</summary>
+    [RelayCommand(CanExecute = nameof(IsIdle))]
+    private void Format(int? caretLine)
+    {
+        var before = Editor.Document.Text;
+        var result = Editor.Format(caretLine);
+        if (!result.Succeeded)
+        {
+            Editor.Diagnostics = result.Diagnostics;
+            SelectedBottomTab = 1;
+            StatusText = "有語法錯誤，無法格式化";
+            if (result.Diagnostics.FirstOrDefault(d => d.IsError) is { } first) Editor.Reveal(first.Span.StartLine);
+            return;
+        }
+        StatusText = Editor.Document.Text == before ? "格式已正確" : "已格式化（Ctrl+Z 復原）";
     }
 
     // ───────────── 檔案 ─────────────

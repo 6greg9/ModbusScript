@@ -251,3 +251,15 @@ TextDocument 不是視覺元件，放在 ViewModel 可以用 `TextAnchor` 讓斷
 - `.claude/skills/modscript/SKILL.md` 只是讓 Claude Code 在專案內自動發現的入口，內容指向 `skills/modscript/`；name / description 必須與主 skill 相同（有測試）。
 - `AGENTS.md`（通用 agent 說明）、`CLAUDE.md`（`@AGENTS.md`）、`llms.txt`（索引）。
 - `DocumentationTests`：文件中所有 ` ```mbs ` 範例都要通過靜態檢查且沒有警告；第一行寫 `// expect: MSxxxx` 的錯誤範例必須剛好產生那些錯誤代碼。`DiagnosticCodes`、`RuntimeCodes` 的每個代碼都必須出現在 diagnostics.md；文件中的相對連結必須存在。
+
+## Formatter
+
+**D-043 formatter（`modscript fmt`、GUI Ctrl+Shift+F）**
+- 規格沒有 formatter，依使用者要求新增。實作在 `ModScript.Language/ScriptFormatter.cs`，CLI 與 GUI 共用。
+- lexer 的 `COMMENT` 由 `skip` 改為 `channel(HIDDEN)`：parser 只讀預設通道，行為不變；formatter 讀全部 token 才能保留註解。
+- 以 token 逐行處理（ModScript 一行一個陳述句），不改變任何 token 的內容；字串（含插值）原樣保留。規則見 `skills/modscript/references/cli.md`。
+- 行尾註解盡量維持原本的欄位（尊重使用者對齊的註解），放不下時與程式碼間隔 2 格；這個規則是冪等的。
+- 有語法錯誤時不格式化（CLI 結束代碼 3、檔案不動；GUI 切到「問題」分頁）。只有靜態檢查錯誤（例如 MS1109）仍可格式化。
+- `FormatResult.LineMap` 記錄原始行 → 新行；GUI 用它把斷點與游標移到對應的行，整份文字以一次取代完成（一次 Ctrl+Z 復原）。執行中不能格式化（編輯器唯讀）。
+- `fmt` 的結束代碼：`--check` 有檔案需要格式化時為 1（與 prettier / black 的慣例一致），語法錯誤 3，參數或檔案錯誤 4。
+- 測試：格式化前後 AST 相同（忽略位置）、冪等、註解完整保留；examples 與文件中的 ` ```mbs ` 範例必須已是格式化後的樣子。

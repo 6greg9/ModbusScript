@@ -37,15 +37,16 @@ dotnet test ModScript.slnx
 |---|---|---|
 | `src/ModScript.Language` | ANTLR 文法（`Grammar/ModScript.g4`）、AST、AstBuilder、Analyzer、Diagnostic | 不可引用 ANTLR 以外的套件；AST 不可暴露 ANTLR 型別 |
 | `src/ModScript.Runtime` | Interpreter、ExecutionControl、事件、RegisterCodec、NModbus / Fake transport | 所有 I/O 與等待都接受 CancellationToken |
-| `src/ModScript.Cli` | `modscript check / run` | 結束代碼 0/1/2/3/4 固定 |
+| `src/ModScript.Cli` | `modscript check / run / fmt` | 結束代碼 0/1/2/3/4 固定 |
 | `src/ModScript.Ui.Core` | GUI 的 service 層與彙整模型 | 不可依賴 WPF；業務邏輯放這裡 |
 | `src/ModScript.Ui` | WPF：ViewModel、View、AvalonEdit、DI | CommunityToolkit.Mvvm 管屬性與簡單命令，ReactiveUI 管執行命令與事件流；顏色一律 `DynamicResource` |
 | `tests/` | xUnit | GUI 測試用 `TestSupport.OnDispatcher` 在 STA 執行緒上跑 |
 | `skills/modscript/` | 給 agent 的 ModScript skill | `.claude/skills/modscript/` 只是入口 stub |
-| `examples/` | 範例腳本 | 全部必須通過 `check` |
+| `examples/` | 範例腳本 | 全部必須通過 `check`，且是 `fmt` 後的樣子 |
 
 ## 慣例
 
 - 文件、註解、錯誤訊息使用繁體中文；識別字使用英文。
+- `.mbs` 檔（examples、文件中的 ` ```mbs ` 範例）一律是 `modscript fmt` 後的樣子，有測試檢查。改了 formatter 規則就要重新格式化它們。
 - 診斷代碼：語法 / 靜態檢查 MS1xxx–MS2xxx（`DiagnosticCodes`），執行期 MS3xxx（`RuntimeCodes`）。新增代碼要同步更新 `skills/modscript/references/diagnostics.md`。
 - 不要提交 `bin/`、`obj/`；commit 或 push 前先確認使用者有要求。

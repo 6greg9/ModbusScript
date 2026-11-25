@@ -282,6 +282,61 @@ public class MainViewModelTests
     });
 
     [Fact]
+    public void Format_RewritesText_KeepsBreakpoints_SingleUndo() => OnDispatcher(s =>
+    {
+        var f = VmFixture.Create(s);
+        var vm = f.Vm;
+        vm.Editor.Load("\n\nconnect tcp \"h\"\n\n\n\nrepeat 3 as i{\nhr[i]=i*10\n}\n");
+        vm.Editor.ToggleBreakpoint(8);                     // hr[i]=i*10
+        int? revealed = null;
+        vm.Editor.RevealRequested += (_, l) => revealed = l;
+
+        vm.FormatCommand.Execute(8);
+        Assert.Equal("connect tcp \"h\"\n\nrepeat 3 as i {\n    hr[i] = i * 10\n}\n", vm.Editor.Document.Text);
+        Assert.Equal(new[] { 4 }, vm.Editor.BreakpointLines);
+        Assert.Equal(new[] { 4 }, f.Run.Breakpoints);
+        Assert.Equal(4, revealed);
+        Assert.True(vm.IsDirty);
+        Assert.StartsWith("已格式化", vm.StatusText);
+
+        vm.FormatCommand.Execute(null);                    // 已經格式化 → 不變
+        Assert.Equal("格式已正確", vm.StatusText);
+
+        vm.Editor.Document.UndoStack.Undo();               // 一次復原整個格式化
+        Assert.StartsWith("\n\nconnect", vm.Editor.Document.Text);
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public void Format_WithSyntaxError_LeavesTextAndShowsProblems() => OnDispatcher(s =>
+    {
+        var f = VmFixture.Create(s);
+        var vm = f.Vm;
+        vm.Editor.Load("let a=1\nloop { delay 1s }\n");
+        vm.FormatCommand.Execute(null);
+        Assert.Equal("let a=1\nloop { delay 1s }\n", vm.Editor.Document.Text);
+        Assert.Equal(1, vm.SelectedBottomTab);
+        Assert.True(vm.Problems.ErrorCount > 0);
+        Assert.Contains("無法格式化", vm.StatusText);
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public void Format_DisabledWhileRunning() => OnDispatcher(async s =>
+    {
+        var f = VmFixture.Create(s);
+        var vm = f.Vm;
+        vm.Editor.Load(C + "loop {\n  delay 20ms\n}");
+        Assert.True(vm.FormatCommand.CanExecute(null));
+        await vm.RunCommand.Execute();
+        await WaitUntil(() => vm.RunState == RunState.Running);
+        Assert.False(vm.FormatCommand.CanExecute(null));
+        await vm.StopCommand.Execute();
+        await WaitUntil(() => vm.RunState == RunState.Idle);
+        Assert.True(vm.FormatCommand.CanExecute(null));
+    });
+
+    [Fact]
     public void DeviceMode_WhenSimulatorUnchecked() => OnDispatcher(async s =>
     {
         var f = VmFixture.Create(s);

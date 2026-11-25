@@ -120,6 +120,31 @@ public sealed partial class EditorViewModel : ObservableObject, IDisposable
         RaiseBreakpointsChanged();
     }
 
+    /// <summary>
+    /// 格式化目前的文字（D-043）。整份文字以一次取代完成（一次 Ctrl+Z 即可復原），
+    /// 斷點與游標依 <see cref="FormatResult.LineMap"/> 移到對應的行。語法錯誤時不動文字。
+    /// </summary>
+    public FormatResult Format(int? caretLine = null)
+    {
+        var current = Document.Text;
+        var result = ScriptFormatter.Format(current);
+        if (!result.Succeeded || result.Text == current) return result;
+
+        var breakpoints = BreakpointLines.Select(result.MapLine).Distinct().ToList();
+        Document.Replace(0, Document.TextLength, result.Text);
+        _breakpoints.Clear();
+        foreach (var line in breakpoints)
+        {
+            var anchor = Document.CreateAnchor(Document.GetLineByNumber(Math.Min(line, Document.LineCount)).Offset);
+            anchor.SurviveDeletion = true;
+            anchor.MovementType = AnchorMovementType.BeforeInsertion;
+            _breakpoints.Add(anchor);
+        }
+        RaiseBreakpointsChanged();
+        if (caretLine is { } c) Reveal(result.MapLine(c));
+        return result;
+    }
+
     /// <summary>目前文字的每一行（封包面板顯示行文字用，執行開始時擷取）。</summary>
     public string[] SnapshotLines() => Document.Text.Replace("\r\n", "\n").Split('\n');
 

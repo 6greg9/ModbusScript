@@ -187,6 +187,9 @@
 
                     <Border Style="{StaticResource ToolSeparator}" />
 
+                    <Button x:Name="FormatButton" Style="{StaticResource ToolButton}" Click="OnFormatClick" IsEnabled="{Binding IsIdle}" ToolTip="格式化（Ctrl+Shift+F）">
+                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource IconText}" Text="&#xE8E4;" /><TextBlock Text="格式化" /></StackPanel>
+                    </Button>
                     <Button Style="{StaticResource ToolButton}" Command="{Binding Editor.ClearBreakpointsCommand}" ToolTip="清除所有斷點">
                         <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource IconText}" Text="&#xE894;" /><TextBlock Text="清除斷點" /></StackPanel>
                     </Button>

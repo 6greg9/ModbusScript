@@ -69,6 +69,8 @@ public class DocumentationTests
         else
         {
             Assert.True(result.Diagnostics.Count == 0, $"範例應該沒有任何錯誤或警告：\n{where}");
+            var formatted = ScriptFormatter.Format(s.Code).Text;
+            Assert.True(formatted == s.Code, $"{s} 範例不是格式化後的樣子（modscript fmt 的結果）：\n{formatted}");
         }
     }
 

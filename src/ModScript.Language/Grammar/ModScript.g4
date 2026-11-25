@@ -70,6 +70,6 @@ INT          : DIGITS ;
 fragment DIGITS : [0-9]+ ;
 STRING       : '"' (~["\\\r\n] | '\\' .)* '"' ;
 ID           : [a-zA-Z_] [a-zA-Z_0-9]* ;
-COMMENT      : ('//' | '#') ~[\r\n]* -> skip ;
+COMMENT      : ('//' | '#') ~[\r\n]* -> channel(HIDDEN) ;   // 不進 parser；formatter 需要（D-043）
 NL           : '\r'? '\n' ;
 WS           : [ \t]+ -> skip ;

@@ -38,6 +38,7 @@ public sealed class CliApp(TextWriter stdout, TextWriter stderr)
         }
 
         var command = args[0];
+        if (command == "fmt") return await FormatAsync(args.Skip(1).ToList());
         if (!CliOptions.TryParse(command, args.Skip(1).ToList(), out var opts, out var error))
         {
             if (error is not null) stderr.WriteLine(error);
@@ -137,6 +138,77 @@ public sealed class CliApp(TextWriter stdout, TextWriter stderr)
         };
     }
 
+    /// <summary>
+    /// modscript fmt：預設把結果印到 stdout（只能一個檔）；--write 直接改檔；--check 只檢查。
+    /// 結束代碼：0 成功 / 都已格式化、1 有檔案需要格式化（--check）、3 語法錯誤、4 參數或檔案錯誤。
+    /// </summary>
+    private async Task<int> FormatAsync(List<string> args)
+    {
+        bool write = args.Remove("--write");
+        bool check = args.Remove("--check");
+        var unknown = args.Where(a => a.StartsWith('-')).ToList();
+        string? error = unknown.Count > 0 ? $"未知的選項：{string.Join(" ", unknown)}"
+            : args.Count == 0 ? "缺少 script 檔路徑"
+            : write && check ? "--write 與 --check 不能同時使用"
+            : !write && !check && args.Count > 1 ? "輸出到 stdout 時只能指定一個檔；多個檔請用 --write 或 --check"
+            : null;
+        if (error is not null)
+        {
+            stderr.WriteLine(error);
+            PrintUsage(stderr);
+            return ExitUsage;
+        }
+
+        int exit = ExitCompleted;
+        foreach (var path in args)
+        {
+            string source;
+            try
+            {
+                // 用 GetString 而不是 ReadAllText，保留 BOM 字元，formatter 會原樣保留
+                source = Encoding.UTF8.GetString(await File.ReadAllBytesAsync(path));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                stderr.WriteLine($"無法讀取 {path}：{ex.Message}");
+                return ExitUsage;
+            }
+
+            var result = ScriptFormatter.Format(source);
+            if (!result.Succeeded)
+            {
+                var lines = source.Replace("\r\n", "\n").Split('\n');
+                foreach (var d in result.Diagnostics.Where(d => d.IsError)) PrintDiagnostic(path, d, lines);
+                stderr.WriteLine($"有語法錯誤，無法格式化：{path}");
+                exit = ExitCheckErrors;
+                continue;
+            }
+
+            var changed = result.Text != source;
+            if (check)
+            {
+                if (changed)
+                {
+                    stderr.WriteLine($"需要格式化：{path}");
+                    if (exit == ExitCompleted) exit = ExitFailed;
+                }
+            }
+            else if (write)
+            {
+                if (changed)
+                {
+                    await File.WriteAllTextAsync(path, result.Text, new UTF8Encoding(false));
+                    stderr.WriteLine($"已格式化：{path}");
+                }
+            }
+            else
+            {
+                stdout.Write(result.Text);
+            }
+        }
+        return exit;
+    }
+
     private void PrintDiagnostic(string path, Diagnostic d, string[] lines)
     {
         var sev = d.Severity switch { Severity.Error => "error", Severity.Warning => "warning", _ => "info" };
@@ -160,6 +232,8 @@ public sealed class CliApp(TextWriter stdout, TextWriter stderr)
                   執行；--trace 顯示行號與封包
                   --sim  使用記憶體內的模擬裝置（不連線到真實設備）
                   --set  設定模擬裝置的初始值，可重複，例如 --set hr[10]=1234 --set di[5]=ON
+              modscript fmt <script.mbs>... [--write | --check]
+                  格式化；預設輸出到 stdout（一個檔），--write 直接改檔，--check 只檢查（需要格式化時結束代碼 1）
 
             執行中按 Ctrl+C 停止（會執行 finally），再按一次強制結束。
             結束代碼：0 完成、1 失敗、2 已停止、3 靜態檢查錯誤、4 參數或檔案錯誤

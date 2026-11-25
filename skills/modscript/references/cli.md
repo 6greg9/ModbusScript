@@ -23,6 +23,7 @@ dotnet build src/ModScript.Cli -c Release
 ```text
 modscript check <script.mbs> [--json]
 modscript run   <script.mbs> [--trace] [--sim [--set 位址=值]...]
+modscript fmt   <script.mbs>... [--write | --check]
 ```
 
 | 選項 | 說明 |
@@ -33,6 +34,9 @@ modscript run   <script.mbs> [--trace] [--sim [--set 位址=值]...]
 | `--trace` | 印出每一行與 TX/RX 封包 |
 | `--sim` | 使用記憶體內的模擬裝置，**不連線到真實設備**；所有位址初始為 0 / OFF，寫入會保留 |
 | `--set` | （搭配 `--sim`）設定初始值，可重複：`--set hr[10]=1234`、`--set hr[11]=-2`、`--set hr[12]=0x00FF`、`--set di[5]=ON`、`--set coil[0]=1` |
+| `fmt` | 格式化；預設把結果印到 stdout（只能一個檔），不改檔案 |
+| `--write` | （fmt）直接改寫檔案，只有內容有變的才寫 |
+| `--check` | （fmt）只檢查；有檔案需要格式化時結束代碼 1，並在 stderr 列出檔名 |
 
 `--set` 的位址是 **0-based 協定位址**（不受 script 裡的 `option addressing` 影響），每次設定一個 16 位元暫存器或一個 bit。f32 這類多暫存器的值要自己拆成兩個暫存器。
 
@@ -45,6 +49,8 @@ modscript run   <script.mbs> [--trace] [--sim [--set 位址=值]...]
 | 2 | Stopped（Ctrl+C） |
 | 3 | 靜態檢查有 Error |
 | 4 | 參數錯誤或檔案讀不到 |
+
+`fmt` 的結束代碼：0 成功（`--check`：全部已格式化）、1 有檔案需要格式化（只在 `--check`）、3 有語法錯誤（該檔不會被改）、4 參數或檔案錯誤。
 
 ## check --json 格式
 
@@ -91,9 +97,19 @@ test.mbs(2,1): error MS3002: 門沒關
 - `WAIT #n 值`：`wait` 第 n 次輪詢，值為比較式左邊（或整個條件）的值。
 - 模擬裝置（`--sim`）的封包一律是 TCP 格式。
 
+## 格式規則（fmt）
+
+- 依區塊深度縮排 4 格；`}` 開頭的行少一層。
+- 二元運算子與 `=` 兩側一個空格，`,` 後一個空格；`hr[0..3]:f32`、`hr[0].3`、`( )`、`[ ]` 內側不留空格；一元 `-` `~` 與運算元相連。
+- 註解原樣保留；行尾註解盡量維持原本的欄位（放不下時與程式碼間隔 2 格）。
+- 去掉行尾空白；連續空行壓成一行；區塊開頭 / 結尾與檔案開頭的空行移除；以一個換行結束；保留原本的換行字元（CRLF / LF）與 BOM。
+- 字串內容（含插值）不變動。格式化不會改變語意（有測試比對格式化前後的 AST）。
+- 有語法錯誤時不格式化。
+
 ## 建議的驗證流程
 
 ```powershell
+modscript fmt script.mbs --write
 modscript check script.mbs --json
 modscript run script.mbs --sim --trace --set di[0]=ON
 ```

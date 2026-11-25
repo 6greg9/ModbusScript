@@ -22,6 +22,7 @@ public partial class MainWindow : Window
         InitializeComponent();
 
         InputBindings.Add(new KeyBinding(new ActionCommand(ScriptEditor.ToggleBreakpointAtCaret), Key.F9, ModifierKeys.None));
+        InputBindings.Add(new KeyBinding(new ActionCommand(FormatAtCaret), Key.F, ModifierKeys.Control | ModifierKeys.Shift));
         ScriptEditor.CaretMoved += (_, _) => CaretText.Text = $"行 {ScriptEditor.CaretLine}，欄 {ScriptEditor.CaretColumn}";
         ((INotifyCollectionChanged)vm.Packets.Groups).CollectionChanged += OnPacketsChanged;
         ((INotifyCollectionChanged)vm.Output.Entries).CollectionChanged += (_, e) =>
@@ -43,6 +44,15 @@ public partial class MainWindow : Window
             if (PacketList.Items.Count > 0) PacketList.ScrollIntoView(PacketList.Items[^1]);
         });
     }
+
+    /// <summary>格式化並讓游標停在對應的行（VM 不知道游標位置，由 View 傳入）。</summary>
+    private void FormatAtCaret()
+    {
+        if (_vm.FormatCommand.CanExecute(ScriptEditor.CaretLine)) _vm.FormatCommand.Execute(ScriptEditor.CaretLine);
+        ScriptEditor.Editor.Focus();
+    }
+
+    private void OnFormatClick(object sender, RoutedEventArgs e) => FormatAtCaret();
 
     private void OnOutputDoubleClick(object sender, MouseButtonEventArgs e)
     {

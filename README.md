@@ -43,6 +43,7 @@ dotnet run --project src/ModScript.Cli -- run examples/basic_io.mbs --trace
 - 結束代碼：0 完成、1 失敗、2 已停止、3 靜態檢查錯誤、4 參數或檔案錯誤。
 - `check --json`：診斷以 JSON 輸出（給工具與 AI agent 解析）。
 - `run --sim [--set hr[10]=1234 ...]`：用記憶體內的模擬裝置試跑，不連線到真實設備。
+- `fmt <檔案>... [--write | --check]`：格式化（GUI 為 Ctrl+Shift+F）；`--check` 適合放進 CI。
 
 完整說明見 [skills/modscript/references/cli.md](skills/modscript/references/cli.md)。
 

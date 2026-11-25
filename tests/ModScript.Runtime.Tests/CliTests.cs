@@ -228,6 +228,61 @@ public class CliTests : IDisposable
     }
 
     [Fact]
+    public async Task Fmt_PrintsToStdout_WithoutTouchingFile()
+    {
+        var p = WriteScript("connect tcp \"h\"\nhr[0]=1+2   // x\nif hr[0]>1{\nlog \"a\"\n}");
+        var before = File.ReadAllText(p);
+        var (code, stdout, _) = await Cli(["fmt", p]);
+        Assert.Equal(0, code);
+        Assert.Equal("connect tcp \"h\"\nhr[0] = 1 + 2  // x\nif hr[0] > 1 {\n    log \"a\"\n}\n", stdout);   // 原欄位放不下 → 2 格
+        Assert.Equal(before, File.ReadAllText(p));
+    }
+
+    [Fact]
+    public async Task Fmt_Write_And_Check()
+    {
+        var messy = WriteScript("let a=1\nlog \"{a}\"", "messy.mbs");
+        var clean = WriteScript("let a = 1\nlog \"{a}\"\n", "clean.mbs");
+
+        var (checkCode, _, checkErr) = await Cli(["fmt", messy, clean, "--check"]);
+        Assert.Equal(1, checkCode);
+        Assert.Contains("需要格式化：" + messy, checkErr);
+        Assert.DoesNotContain(clean, checkErr);
+
+        var (writeCode, _, writeErr) = await Cli(["fmt", messy, clean, "--write"]);
+        Assert.Equal(0, writeCode);
+        Assert.Contains("已格式化：" + messy, writeErr);
+        Assert.Equal("let a = 1\nlog \"{a}\"\n", File.ReadAllText(messy));
+        Assert.Equal(0, File.ReadAllBytes(messy).Take(3).Count(b => b == 0xEF));   // 沒有加 BOM
+
+        var (again, _, _) = await Cli(["fmt", messy, clean, "--check"]);
+        Assert.Equal(0, again);
+    }
+
+    [Fact]
+    public async Task Fmt_SyntaxError_Exit3_FileUnchanged()
+    {
+        var p = WriteScript("loop { delay 1s }\nlet a=1");
+        var (code, stdout, stderr) = await Cli(["fmt", p, "--write"]);
+        Assert.Equal(3, code);
+        Assert.Equal("", stdout);
+        Assert.Contains("error MS1001", stderr);
+        Assert.Contains("無法格式化", stderr);
+        Assert.Equal("loop { delay 1s }\nlet a=1", File.ReadAllText(p));
+    }
+
+    [Theory]
+    [InlineData("fmt")]
+    [InlineData("fmt", "a.mbs", "b.mbs")]
+    [InlineData("fmt", "a.mbs", "--write", "--check")]
+    [InlineData("fmt", "a.mbs", "--nope")]
+    public async Task Fmt_BadOptions_Exit4(params string[] args)
+    {
+        var (code, _, _) = await Cli(args);
+        Assert.Equal(4, code);
+    }
+
+    [Fact]
     public void StripComment_IgnoresMarkersInStrings()
     {
         Assert.Equal("log \"a // b # c\" ", TracePrinter.StripComment("log \"a // b # c\" // real"));

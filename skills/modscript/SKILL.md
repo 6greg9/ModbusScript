@@ -14,7 +14,7 @@ ModScript 是這個專案的 Modbus 腳本語言（`.mbs`，UTF-8）。執行器
 | [references/language.md](references/language.md) | 完整語法與語意：位址、型別、運算子、每個陳述句、option、finally、讀取快取 |
 | [references/cookbook.md](references/cookbook.md) | 常用寫法：連線、讀寫、握手、等待、ramp、測試流程、多台 slave、byteorder、bit 操作 |
 | [references/diagnostics.md](references/diagnostics.md) | 每個 MSxxxx 代碼的原因與修正、常見語法錯誤、Modbus exception code |
-| [references/cli.md](references/cli.md) | `modscript check/run`、`--json`、`--sim`、`--set`、結束代碼、trace 格式 |
+| [references/cli.md](references/cli.md) | `modscript check/run/fmt`、`--json`、`--sim`、`--set`、結束代碼、trace 格式、格式規則 |
 
 ## 安全規則（一定要遵守）
 
@@ -30,8 +30,9 @@ Modbus 寫入會讓**真實設備動作**（馬達、閥門、加熱器）。
 
 1. **收集資訊**：連線方式、unit、暫存器表（位址、空間、型別、單位、讀寫權限）、要做的步驟與判定條件。缺什麼就問。
 2. **寫 script**：從下面的骨架開始；位址空間依暫存器表（可寫的是 `coil`、`hr`；`di`、`ir` 唯讀）。
-3. **靜態檢查**，直到沒有 Error：
+3. **格式化並靜態檢查**，直到沒有 Error：
    ```powershell
+   modscript fmt script.mbs --write
    modscript check script.mbs --json
    ```
    依 `code` 查 [diagnostics.md](references/diagnostics.md) 修正。Warning（MS2001、MS2003）也應該處理。

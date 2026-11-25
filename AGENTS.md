@@ -1,0 +1,51 @@
+# AGENTS.md
+
+給 AI 編碼 agent 的專案說明（Codex、Cursor、GitHub Copilot、Gemini CLI、Claude Code 等）。人類讀者請看 [README.md](README.md)。
+
+## 這是什麼
+
+ModScript：操作 Modbus 裝置的腳本語言（`.mbs`）與執行器，C# / .NET 10。
+
+- **要寫或修改 `.mbs` script、解讀 MSxxxx 診斷、使用 `modscript` CLI**：讀 [skills/modscript/SKILL.md](skills/modscript/SKILL.md)（Agent Skills 格式，含完整語言參考）。重點：沒有使用者明確同意，不要對真實裝置執行 script；用 `--sim` 試跑。
+- **要修改語言、執行器、CLI 或 GUI 的程式碼**：繼續看下面。
+
+## 規格與決策
+
+- [SPEC.md](SPEC.md) 是唯一的規格來源。
+- 偏離或補充規格時，先在 [docs/decisions.md](docs/decisions.md) 新增一條 `D-xxx`，不要默默偏離。
+- 語言行為改變時，同步更新 `skills/modscript/references/`（文件中的 ` ```mbs ` 範例有測試會檢查）。
+
+## 建置與測試
+
+需要 .NET 10 SDK 與 Java（ANTLR 在 build 時產生 parser）。GUI 與 GUI 測試只能在 Windows 建置。
+
+```powershell
+dotnet build ModScript.slnx
+dotnet test ModScript.slnx
+```
+
+- 改完一定要跑全部測試；新功能與修正都要有測試。
+- examples 的 golden trace（`examples/expected/*.trace`）要更新時：`$env:MODSCRIPT_UPDATE_GOLDEN = "1"; dotnet test tests/ModScript.Runtime.Tests --filter Golden`，然後**逐行檢查**產生的內容再提交。
+- GUI 版面檢查（不需要互動）：
+  ```powershell
+  src/ModScript.Ui/bin/Debug/net10.0-windows10.0.19041.0/ModScript.Ui.exe --snapshot out.png --sim --run --theme dark
+  ```
+
+## 專案結構
+
+| 路徑 | 內容 | 規則 |
+|---|---|---|
+| `src/ModScript.Language` | ANTLR 文法（`Grammar/ModScript.g4`）、AST、AstBuilder、Analyzer、Diagnostic | 不可引用 ANTLR 以外的套件；AST 不可暴露 ANTLR 型別 |
+| `src/ModScript.Runtime` | Interpreter、ExecutionControl、事件、RegisterCodec、NModbus / Fake transport | 所有 I/O 與等待都接受 CancellationToken |
+| `src/ModScript.Cli` | `modscript check / run` | 結束代碼 0/1/2/3/4 固定 |
+| `src/ModScript.Ui.Core` | GUI 的 service 層與彙整模型 | 不可依賴 WPF；業務邏輯放這裡 |
+| `src/ModScript.Ui` | WPF：ViewModel、View、AvalonEdit、DI | CommunityToolkit.Mvvm 管屬性與簡單命令，ReactiveUI 管執行命令與事件流；顏色一律 `DynamicResource` |
+| `tests/` | xUnit | GUI 測試用 `TestSupport.OnDispatcher` 在 STA 執行緒上跑 |
+| `skills/modscript/` | 給 agent 的 ModScript skill | `.claude/skills/modscript/` 只是入口 stub |
+| `examples/` | 範例腳本 | 全部必須通過 `check` |
+
+## 慣例
+
+- 文件、註解、錯誤訊息使用繁體中文；識別字使用英文。
+- 診斷代碼：語法 / 靜態檢查 MS1xxx–MS2xxx（`DiagnosticCodes`），執行期 MS3xxx（`RuntimeCodes`）。新增代碼要同步更新 `skills/modscript/references/diagnostics.md`。
+- 不要提交 `bin/`、`obj/`；commit 或 push 前先確認使用者有要求。

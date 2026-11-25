@@ -1,0 +1,289 @@
+# ModScript 語言參考
+
+ModScript（副檔名 `.mbs`，UTF-8）是操作 Modbus 裝置的腳本語言。執行器**逐行**執行，每一行都看得到它產生的 Modbus 封包，可以單步、下斷點、隨時停止。
+
+本文件描述的是**實作的行為**（含 `docs/decisions.md` 記錄的補充），以本文件為準。文件中所有 ` ```mbs ` 範例都會由測試餵給靜態檢查，確保與實作一致。
+
+---
+
+## 1. 最小範例
+
+```mbs
+connect tcp "192.168.1.10:502" unit 1 timeout 1s
+
+hr[100] = 1234                      // 寫入保持暫存器（FC06）
+let speed = ir[10]:i32              // 讀 2 個輸入暫存器，組成 32 位元有號整數
+log "speed = {speed}"
+
+wait di[0] == ON every 100ms timeout 5s else fail "沒有就緒"
+
+finally {
+    coil[0] = OFF                   // 不論成功、失敗或被停止都會執行
+}
+```
+
+---
+
+## 2. 詞法
+
+| 項目 | 規則 |
+|---|---|
+| 陳述句 | **一行一個**，以換行結束，沒有 `;` |
+| 區塊 | `{` 必須和陳述句在同一行；`}` 獨立一行；`else` 必須寫成 `} else {` |
+| 註解 | `//` 或 `#` 到行尾 |
+| 整數 | `123`、`0x00FF`（前綴必須是小寫 `0x`）；負數用一元 `-`：`-5` |
+| 浮點數 | `3.14`；小數點兩側都要有數字（`.5`、`5.`、`1e3` 都不合法） |
+| 時間 | **整數** + 單位：`500ms`、`5s`、`2m`、`1h`；`1.5s` 不合法，請寫 `1500ms` |
+| 布林 | `ON` / `OFF` / `true` / `false`（`ON` ≡ `true`），大小寫固定 |
+| 字串 | `"..."`，跳脫只支援 `\"`、`\\`、`\n`；`{expr}` 插值；`{{`、`}}` 表示大括號本身 |
+| 名稱 | `[a-zA-Z_][a-zA-Z_0-9]*`，區分大小寫；不能用關鍵字 |
+
+**保留字**（不能當變數名）：
+`connect tcp rtu unit timeout option let wait every else fail delay expect log if repeat as while loop break finally not and or coil di hr ir u16 i16 u32 i32 f32 f64 ON OFF true false`
+
+> `baud`、`parity`、`stopbits` 與 option 的 key 不是保留字。
+
+### 區塊的寫法
+
+```mbs
+connect tcp "127.0.0.1"
+if hr[0] > 10 {
+    log "大"
+} else if hr[0] > 5 {
+    log "中"
+} else {
+    log "小"
+}
+```
+
+區塊最後一個陳述句後面一定要換行，`loop { delay 1s }` 寫在同一行是**語法錯誤**：
+
+```mbs
+// expect: MS1001
+connect tcp "127.0.0.1"
+loop { delay 1s }
+```
+
+---
+
+## 3. 位址
+
+| 寫法 | 位址空間 | 讀（運算式中） | 寫（`=` 左邊） | 讀出的型別 |
+|---|---|---|---|---|
+| `coil[n]` | 0x 線圈 | FC01 | FC05；範圍 FC15 | Bool |
+| `di[n]` | 1x 離散輸入 | FC02 | **唯讀** | Bool |
+| `ir[n]` | 3x 輸入暫存器 | FC04 | **唯讀** | Int / Float |
+| `hr[n]` | 4x 保持暫存器 | FC03 | FC06；多暫存器 FC16 | Int / Float |
+
+索引可以是任何整數運算式（`hr[base + i]`）。預設是 **0-based 協定位址**：`hr[100]` 就是封包裡的位址 100。
+
+### 修飾
+
+| 修飾 | 意義 | 限制 |
+|---|---|---|
+| `[a..b]` | 範圍（含 a 與 b），讀出陣列、寫入陣列 | `a ≤ b` |
+| `.k` | 暫存器的第 k 個 bit，讀出 Int 0/1 | 只能用在 `hr`、`ir`；k 必須是 0–15 的**整數字面值**；不能和範圍或 `:type` 並用 |
+| `:type` | `u16`（預設）`i16` `u32` `i32` `f32` `f64` | 只能用在 `hr`、`ir` |
+
+| 型別 | 暫存器數 | 讀出 | 寫入允許值 |
+|---|---|---|---|
+| `u16` | 1 | Int 0–65535 | Int 0–65535 |
+| `i16` | 1 | Int -32768–32767 | Int -32768–32767（二補數） |
+| `u32` | 2 | Int | Int 0–4294967295 |
+| `i32` | 2 | Int | Int -2147483648–2147483647 |
+| `f32` | 2 | Float | Int 或 Float（|值| ≤ 3.4e38） |
+| `f64` | 4 | Float | Int 或 Float |
+
+- 範圍加型別：`hr[0..3]:f32` 是 2 個 f32（4 個暫存器）；範圍長度必須是型別暫存器數的整數倍。
+- 一次存取上限（協定限制）：讀 coil/di 2000 點、讀暫存器 125 個、寫 coil 1968 點、寫暫存器 123 個。
+- 超出範圍的值會讓 script **失敗**，不會截斷。整數型別不接受浮點數（`hr[0] = 2.0` 失敗，請寫 `2`）。
+- f32 讀回時取「該 float 的最短十進位表示」：寫 `3.14` 讀回 `3.14`。
+
+```mbs
+connect tcp "127.0.0.1"
+coil[0] = ON                          // FC05
+coil[8..11] = [ON, OFF, 1, 0]         // FC15
+hr[10] = 1234                         // FC06
+hr[11]:i16 = -1                       // FC06，寫入 0xFFFF
+hr[20]:f32 = 3.14                     // FC16，2 個暫存器
+hr[30..33] = [1, 2, 3, 4]             // FC16
+hr[40..43]:f32 = [1.5, 2.5]           // FC16，4 個暫存器
+hr[50].3 = ON                         // 先 FC03 讀，改 bit 3，再 FC06 寫
+let running = hr[50].3 == 1
+let temps = ir[0..3]:f32              // 陣列 [Float, Float]
+log "{running} {temps}"
+```
+
+### 1-based 位址與 Modicon 編號
+
+PLC 手冊常寫 `40001`、`30001`、`10001`、`00001`。對應方式：
+
+| 手冊 | 預設（zero_based） | `option addressing = one_based` |
+|---|---|---|
+| 40001 | `hr[0]` | `hr[1]` |
+| 40101 | `hr[100]` | `hr[101]` |
+| 30010 | `ir[9]` | `ir[10]` |
+| 10005 | `di[4]` | `di[5]` |
+| 00001 | `coil[0]` | `coil[1]` |
+
+不確定手冊的編號是 0-based 還是 1-based 時，**要問使用者**，不要猜。
+
+---
+
+## 4. 值、型別與運算
+
+### 值型別
+
+| 型別 | 來源 |
+|---|---|
+| Int（64 位元） | 整數字面值、u16/i16/u32/i32 讀取、bit 讀取（0/1） |
+| Float（double） | 浮點字面值、f32/f64 讀取 |
+| Bool | `ON` `OFF` `true` `false`、比較結果、coil/di 讀取 |
+| Duration | 時間字面值 |
+| Array | 範圍讀取、陣列字面值 `[a, b, c]` |
+| String | 字串字面值，**只能**用在 `log`、`fail`、`connect`、插值 |
+
+### 運算子（優先順序由高到低）
+
+| 優先 | 運算子 | 說明 |
+|---|---|---|
+| 1 | `( )`、位址讀取、`[a, b]`、字面值、變數 | |
+| 2 | 一元 `-`、`~` | `~` 是 64 位元反相：要 16 位元請寫 `~x & 0xFFFF` |
+| 3 | `*` `/` `%` | `Int / Int` 是**整數除法**（向 0 截斷）；要小數請寫 `x / 2.0` |
+| 4 | `+` `-` | |
+| 5 | `<<` `>>` | 位移量 0–63 |
+| 6 | `&` | 只能用在 Int |
+| 7 | `\|` | 只能用在 Int |
+| 8 | `==` `!=` `<` `<=` `>` `>=` | 不能連鎖（`a < b < c` 會失敗） |
+| 9 | `not` | `not a == b` 是 `not (a == b)` |
+| 10 | `and` | 短路求值 |
+| 11 | `or` | 短路求值 |
+
+### 型別規則
+
+- Int 與 Float 混合運算得 Float。整數溢位、整數除以 0 → 失敗。浮點除以 0 依 IEEE（Infinity）。
+- `==` / `!=`：Bool 和 Int 可以互比（`coil[0] == 1`、`hr[0].3 == ON` 都可以）；陣列逐元素比較。
+- `<` 等大小比較：只能比數值與數值、時間與時間。
+- 條件（`if`、`wait`、`while`、`expect`、`and`、`or`、`not`）只接受 Bool 或 Int（非 0 為真），Float 會失敗。
+- Duration：可以加減 Duration、乘除數值（`500ms * 2`）、和 Duration 比較。
+- Bool 不能做算術（`ON + 1` 失敗）。
+
+### 字串插值
+
+`"{expr}"` 內是完整運算式，可以讀位址：`log "溫度 = {ir[0]:f32}"`。格式固定：整數十進位、浮點數最短可還原表示、布林 `ON`/`OFF`、陣列 `[1, 2, 3]`、時間 `500ms` `5s` `2m` `1h`。**不支援格式字串**（`{x:X4}` 不行）；插值內不能有字串或 `}`。
+
+---
+
+## 5. 陳述句
+
+| 陳述句 | 語意 |
+|---|---|
+| `connect tcp "host[:port]" [unit n] [timeout T]` | TCP 連線。預設 port 502、unit 1、timeout 1s |
+| `connect rtu "COM3" [baud n] [parity N\|E\|O] [stopbits 1\|2] [unit n] [timeout T]` | RTU 連線。預設 9600、N、1 |
+| `unit expr` | 切換之後請求的 slave id（1–247），不重新連線 |
+| `option key = value` | 見第 6 節，立即生效 |
+| `位址 = expr` | 寫入 |
+| `let name = expr` | 宣告變數；外層已有同名變數時是**重新指定** |
+| `wait cond [every T] [timeout T] [else fail "msg"]` | 輪詢直到條件成立；預設每 100ms；**沒寫 timeout 會一直等** |
+| `delay T` | 等待；T 必須是時間 |
+| `expect cond [else fail "msg"]` | 不成立 → script 失敗 |
+| `fail ["msg"]` | 立即失敗 |
+| `log "..."` | 輸出訊息；**只接受字串字面值**（要印值請用插值 `log "{hr[0]}"`） |
+| `if cond { } [else if cond { }] [else { }]` | 分支 |
+| `repeat n [as i] { }` | n 在進入時求值一次（非負整數）；`i` 從 0 開始 |
+| `while cond [timeout T] { }` | 條件迴圈；超過 timeout → 失敗 |
+| `loop { }` | 無窮迴圈；只能用 `break`、`fail` 或外部 Stop 結束 |
+| `break` | 跳出最內層迴圈 |
+| `finally { }` | 只能有一個，必須在檔案**最後**；見第 7 節 |
+
+- 一個 script 只有一條連線；新的 `connect` 會關掉前一條。
+- connect 的選項順序不限。`unit`、`timeout`、`baud`、`stopbits` 的值必須是字面值；位址字串直接寫死。
+
+### 變數範圍
+
+變數是**區塊範圍**：在 `if` / 迴圈內 `let` 的新變數，離開區塊就不見了。要在區塊外使用，先在外面宣告：
+
+```mbs
+connect tcp "127.0.0.1"
+let found = -1                      // 先在外層宣告
+repeat 10 as i {
+    if hr[100 + i] == 0 {
+        let found = i               // 重新指定外層的 found
+        break
+    }
+}
+log "第一個為 0 的位址：{found}"
+```
+
+### 迴圈必須會阻塞
+
+`repeat`、`while`、`loop` 的區塊裡至少要有一個「會阻塞」的動作（`delay`、`wait`、任何位址讀寫、`connect`；`while` 的條件有讀位址也算），否則是錯誤 MS2002（避免忙碌迴圈）。此外每次迭代之間至少間隔 1ms。
+
+```mbs
+// expect: MS2002
+let n = 0
+repeat 10 {
+    let n = n + 1
+}
+log "{n}"
+```
+
+---
+
+## 6. option
+
+| key | 值 | 預設 | 說明 |
+|---|---|---|---|
+| `byteorder` | `ABCD` `CDAB` `BADC` `DCBA` | `ABCD` | 32/64 位元型別的順序 |
+| `addressing` | `zero_based` `one_based` | `zero_based` | 位址編號 |
+| `write_mode` | `auto` `fc16` | `auto` | `fc16`：單一暫存器寫入也用 FC16（有些裝置不支援 FC06） |
+| `wait_every` | 時間 | `100ms` | `wait` 預設輪詢週期 |
+
+option 從該行起生效，影響後面所有陳述句。
+
+### byteorder
+
+以 32 位元值 `0x11223344`（位元組 A=11 B=22 C=33 D=44）為例，寫入 `hr[0]:u32` 後兩個暫存器的內容：
+
+| byteorder | hr[0] | hr[1] | 常見稱呼 |
+|---|---|---|---|
+| `ABCD` | `0x1122` | `0x3344` | big-endian、高字在前 |
+| `CDAB` | `0x3344` | `0x1122` | word swap、低字在前（很多 PLC） |
+| `BADC` | `0x2211` | `0x4433` | byte swap |
+| `DCBA` | `0x4433` | `0x2211` | little-endian |
+
+64 位元（f64）：CDAB 是四個 word 整個反轉，BADC 是每個 word 內交換，DCBA 兩者都做。u16/i16 不受影響。不知道裝置用哪一種時要問使用者，或讀一個已知值（例如手冊上的版本號、固定的 f32 常數）比對。
+
+---
+
+## 7. 結束狀態與 finally
+
+script 以 **Completed**（跑完）、**Failed**（`fail`、`expect`/`wait`/`while` 逾時或不成立、Modbus 錯誤、執行期錯誤）、**Stopped**（使用者按停止 / Ctrl+C）三種狀態結束。
+
+`finally` 在三種狀態下**都會執行**：
+
+- 先取消主程式（含進行中的 `delay`/`wait`），再用新的取消權杖執行 finally。
+- 時間上限 5 秒，超過即中止並回報。
+- finally 內的錯誤不會蓋掉原本的結束狀態，另外回報。
+- finally 內**不可**使用 `loop`、`while`、沒有 timeout 的 `wait`（MS1111）。
+- finally 期間不會因為斷點、單步而停下。
+
+**用途**：把裝置恢復到安全狀態（關掉啟動命令、清除寫入的旗標）。任何會改變裝置狀態的 script 都應該有 finally。
+
+Modbus 錯誤（exception response、逾時、斷線）一律讓 script 失敗；**沒有重試、沒有 try/catch**。
+
+---
+
+## 8. 讀取的時機與快取
+
+- 位址**出現在運算式中就是讀取**，每次求值都會送封包。
+- 同一個陳述句的一次求值中，相同的 `(unit, 空間, 起點, 長度, 型別)` 只讀一次：`let a = hr[0] + hr[0]` 只送一次 FC03。`hr[0].1` 與 `hr[0].2` 共用同一次讀取。
+- `wait` 的每次輪詢、`while` 的每次條件檢查都是新的求值（會重新讀）。
+- `if / else if` 的所有條件共用同一次求值的快取。
+- 不同陳述句之間**沒有快取**：要比較同一時間點的多個值，先用一個 `let` 一次讀進陣列（`let r = hr[0..3]`）。陣列沒有索引語法，需要個別值時就各讀一次。
+
+---
+
+## 9. 不支援的功能
+
+使用者自訂函式、import、`try/catch`、重試、多條同時連線、格式字串、字串變數、陣列索引 / 長度、FC22 mask write、Modbus slave 模式。需要這些時請告訴使用者目前做不到，並提出替代寫法（例如用 `repeat` 展開、用多個 `let`）。

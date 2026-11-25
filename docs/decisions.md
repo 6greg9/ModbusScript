@@ -237,3 +237,16 @@ TextDocument 不是視覺元件，放在 ViewModel 可以用 `TextAnchor` 讓斷
 - 「跟隨系統」讀取 `HKCU\...\Themes\Personalize\AppsUseLightTheme`，並監聽 `SystemEvents.UserPreferenceChanged`，Windows 切換主題時即時跟著換。
 - 標題列以 `DwmSetWindowAttribute(DWMWA_USE_IMMERSIVE_DARK_MODE)` 切換深色。
 - snapshot 模式加上 `--theme light|dark|system`，且使用暫存的設定檔，不會改到使用者的偏好。
+
+## 給 AI Agent
+
+**D-041 CLI 的 agent 友善選項**
+- `check --json`：診斷以 JSON 輸出到 stdout（`file`、`ok`、`errors`、`warnings`、`diagnostics[]`，行欄 1-based），stderr 不輸出，中文不跳脫。
+- `run --sim`：用 FakeTransport 取代真實連線（不是 Modbus slave 模式），讓 agent 與使用者在沒有設備時驗證流程與封包；`--set 空間[位址]=值` 設定初始值（0-based 協定位址，暫存器 -32768–65535，bit 為 ON/OFF/1/0），必須搭配 `--sim`。
+- 選項錯誤（`--set` 沒有 `--sim`、`--json` 用在 run、`--sim` 用在 check、多個檔案）一律結束代碼 4。
+
+**D-042 專案內附的 skill 與 agent 文件**
+- `skills/modscript/`：Agent Skills 格式（`SKILL.md` + `references/`），內容自成一體，是 ModScript 語言給 agent 的正式文件；README 與 AGENTS.md 都指向它。
+- `.claude/skills/modscript/SKILL.md` 只是讓 Claude Code 在專案內自動發現的入口，內容指向 `skills/modscript/`；name / description 必須與主 skill 相同（有測試）。
+- `AGENTS.md`（通用 agent 說明）、`CLAUDE.md`（`@AGENTS.md`）、`llms.txt`（索引）。
+- `DocumentationTests`：文件中所有 ` ```mbs ` 範例都要通過靜態檢查且沒有警告；第一行寫 `// expect: MSxxxx` 的錯誤範例必須剛好產生那些錯誤代碼。`DiagnosticCodes`、`RuntimeCodes` 的每個代碼都必須出現在 diagnostics.md；文件中的相對連結必須存在。

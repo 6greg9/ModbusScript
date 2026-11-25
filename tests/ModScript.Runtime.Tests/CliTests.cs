@@ -168,6 +168,66 @@ public class CliTests : IDisposable
     }
 
     [Fact]
+    public async Task CheckJson_ReportsDiagnostics()
+    {
+        var p = WriteScript("connect tcp \"h\"\ndelay 5\nlet unused = 1");
+        var (code, stdout, stderr) = await Cli(["check", p, "--json"]);
+        Assert.Equal(3, code);
+        Assert.Equal("", stderr);
+        using var doc = System.Text.Json.JsonDocument.Parse(stdout);
+        var root = doc.RootElement;
+        Assert.False(root.GetProperty("ok").GetBoolean());
+        Assert.Equal(1, root.GetProperty("errors").GetInt32());
+        Assert.Equal(1, root.GetProperty("warnings").GetInt32());
+        var first = root.GetProperty("diagnostics")[0];
+        Assert.Equal(("error", "MS1109", 2, 7), (first.GetProperty("severity").GetString(), first.GetProperty("code").GetString(),
+            first.GetProperty("line").GetInt32(), first.GetProperty("column").GetInt32()));
+        Assert.Contains("delay 必須是時間", first.GetProperty("message").GetString());   // 中文不跳脫
+
+        var (okCode, okOut, _) = await Cli(["check", WriteScript("log \"hi\"", "ok.mbs"), "--json"]);
+        Assert.Equal(0, okCode);
+        Assert.Contains("\"ok\":true", okOut);
+    }
+
+    [Fact]
+    public async Task RunSim_UsesSimulatedDevice_WithPresets()
+    {
+        var real = new FakeTransport { ConnectFailure = new IOException("不應該連線到真實裝置") };
+        var p = WriteScript("""
+            connect tcp "192.168.1.10:502"
+            expect di[5] == ON else fail "門沒關"
+            log "hr[10]={hr[10]} hr[11]={hr[11]:i16} coil[0]={coil[0]}"
+            hr[20] = 7
+            log "hr[20]={hr[20]}"
+            """);
+        var (code, stdout, stderr) = await Cli(["run", p, "--sim", "--set", "di[5]=ON", "--set", "hr[10]=0x00FF", "--set", "hr[11]=-2", "--set", "coil[0]=1"], real);
+        Assert.True(code == 0, stderr);
+        Assert.Equal("hr[10]=255 hr[11]=-2 coil[0]=ON\nhr[20]=7\n", stdout);
+        Assert.Contains("模擬裝置", stderr);
+        Assert.Equal(0, real.ConnectCount);
+
+        var (failCode, _, failErr) = await Cli(["run", p, "--sim"], real);
+        Assert.Equal(1, failCode);
+        Assert.Contains("MS3002: 門沒關", failErr);
+    }
+
+    [Theory]
+    [InlineData("run", "a.mbs", "--set", "hr[1]=2")]            // --set 需要 --sim
+    [InlineData("run", "a.mbs", "--sim", "--set", "hr[1]")]      // 格式錯誤
+    [InlineData("run", "a.mbs", "--sim", "--set", "hr[1]=70000")]
+    [InlineData("run", "a.mbs", "--sim", "--set", "coil[1]=5")]
+    [InlineData("run", "a.mbs", "--sim", "--set")]
+    [InlineData("run", "a.mbs", "--json")]
+    [InlineData("check", "a.mbs", "--sim")]
+    [InlineData("run", "a.mbs", "b.mbs")]
+    public async Task Exit4_OnBadOptions(params string[] args)
+    {
+        var (code, _, stderr) = await Cli(args);
+        Assert.Equal(4, code);
+        Assert.Contains("用法", stderr);
+    }
+
+    [Fact]
     public void StripComment_IgnoresMarkersInStrings()
     {
         Assert.Equal("log \"a // b # c\" ", TracePrinter.StripComment("log \"a // b # c\" // real"));

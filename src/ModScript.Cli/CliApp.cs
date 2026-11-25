@@ -38,17 +38,14 @@ public sealed class CliApp(TextWriter stdout, TextWriter stderr)
         }
 
         var command = args[0];
-        var rest = args.Skip(1).ToList();
-        bool trace = rest.Remove("--trace");
-        var unknown = rest.Where(a => a.StartsWith('-')).ToList();
-        if (command is not ("check" or "run") || rest.Count != 1 || unknown.Count > 0 || (trace && command == "check"))
+        if (!CliOptions.TryParse(command, args.Skip(1).ToList(), out var opts, out var error))
         {
-            if (unknown.Count > 0) stderr.WriteLine($"未知的選項：{string.Join(" ", unknown)}");
+            if (error is not null) stderr.WriteLine(error);
             PrintUsage(stderr);
             return ExitUsage;
         }
 
-        var path = rest[0];
+        var path = opts.Path;
         string source;
         try
         {
@@ -62,6 +59,13 @@ public sealed class CliApp(TextWriter stdout, TextWriter stderr)
 
         var lines = source.Replace("\r\n", "\n").Split('\n');
         var compiled = ScriptCompiler.Compile(source);
+
+        if (opts.Json)
+        {
+            stdout.WriteLine(DiagnosticsJson.Serialize(path, compiled.Diagnostics));
+            return compiled.HasErrors ? ExitCheckErrors : ExitCompleted;
+        }
+
         foreach (var d in compiled.Diagnostics) PrintDiagnostic(path, d, lines);
 
         if (compiled.HasErrors)
@@ -77,13 +81,23 @@ public sealed class CliApp(TextWriter stdout, TextWriter stderr)
             return ExitCompleted;
         }
 
-        return await Execute(path, compiled.Script!, lines, trace);
+        var factory = TransportFactory;
+        if (opts.Simulate)
+        {
+            var device = new FakeTransport();
+            foreach (var p in opts.Presets) p.ApplyTo(device);
+            factory = new DelegateTransportFactory(_ => device);
+            stderr.WriteLine(opts.Presets.Count == 0
+                ? "（模擬裝置：不會連線到真實設備，所有位址初始為 0 / OFF）"
+                : $"（模擬裝置：不會連線到真實設備，預設值 {string.Join(", ", opts.Presets)}）");
+        }
+        return await Execute(path, compiled.Script!, lines, opts.Trace, factory);
     }
 
-    private async Task<int> Execute(string path, Language.Ast.ScriptNode script, string[] lines, bool trace)
+    private async Task<int> Execute(string path, Language.Ast.ScriptNode script, string[] lines, bool trace, ITransportFactory factory)
     {
         using var control = new ExecutionControl();
-        var interp = new Interpreter(script, TransportFactory, control);
+        var interp = new Interpreter(script, factory, control);
         OnRunStarted?.Invoke(control);
 
         var printer = new TracePrinter(stdout, lines, trace);
@@ -140,8 +154,12 @@ public sealed class CliApp(TextWriter stdout, TextWriter stderr)
     {
         w.WriteLine("""
             用法：
-              modscript check <script.mbs>            只做 parse + 靜態檢查
-              modscript run   <script.mbs> [--trace]  執行；--trace 顯示行號與封包
+              modscript check <script.mbs> [--json]
+                  只做 parse + 靜態檢查；--json 以 JSON 輸出診斷到 stdout
+              modscript run <script.mbs> [--trace] [--sim [--set 位址=值]...]
+                  執行；--trace 顯示行號與封包
+                  --sim  使用記憶體內的模擬裝置（不連線到真實設備）
+                  --set  設定模擬裝置的初始值，可重複，例如 --set hr[10]=1234 --set di[5]=ON
 
             執行中按 Ctrl+C 停止（會執行 finally），再按一次強制結束。
             結束代碼：0 完成、1 失敗、2 已停止、3 靜態檢查錯誤、4 參數或檔案錯誤

@@ -1,0 +1,146 @@
+using System.Globalization;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using ModScript.Language;
+using ModScript.Runtime.Transport;
+
+namespace ModScript.Cli;
+
+/// <summary>命令列選項。</summary>
+public sealed record CliOptions(string Path, bool Trace, bool Json, bool Simulate, IReadOnlyList<SimPreset> Presets)
+{
+    public static bool TryParse(string command, List<string> args, out CliOptions options, out string? error)
+    {
+        options = null!;
+        error = null;
+        if (command is not ("check" or "run")) { error = $"未知的命令：{command}"; return false; }
+
+        bool trace = false, json = false, sim = false;
+        var presets = new List<SimPreset>();
+        string? path = null;
+        for (int i = 0; i < args.Count; i++)
+        {
+            var a = args[i];
+            switch (a)
+            {
+                case "--trace": trace = true; break;
+                case "--json": json = true; break;
+                case "--sim": sim = true; break;
+                case "--set":
+                    if (i + 1 >= args.Count) { error = "--set 需要一個值，例如 --set hr[10]=5"; return false; }
+                    if (!SimPreset.TryParse(args[++i], out var p, out error)) return false;
+                    presets.Add(p);
+                    break;
+                default:
+                    if (a.StartsWith('-')) { error = $"未知的選項：{a}"; return false; }
+                    if (path is not null) { error = "只能指定一個 script 檔"; return false; }
+                    path = a;
+                    break;
+            }
+        }
+        if (path is null) { error = "缺少 script 檔路徑"; return false; }
+        if (command == "check" && (trace || sim || presets.Count > 0)) { error = "--trace、--sim、--set 只能用在 run"; return false; }
+        if (command == "run" && json) { error = "--json 只能用在 check"; return false; }
+        if (presets.Count > 0 && !sim) { error = "--set 需要搭配 --sim"; return false; }
+
+        options = new CliOptions(path, trace, json, sim, presets);
+        return true;
+    }
+}
+
+/// <summary>模擬裝置的初始值：coil/di = ON|OFF|1|0，hr/ir = -32768–65535（負數以 16 位元二補數存入）。</summary>
+public sealed record SimPreset(string Space, ushort Address, ushort Value)
+{
+    private static readonly Regex Pattern = new(@"^(coil|di|hr|ir)\[(\d+)\]=(.+)$", RegexOptions.CultureInvariant);
+
+    public static bool TryParse(string text, out SimPreset preset, out string? error)
+    {
+        preset = null!;
+        error = null;
+        var m = Pattern.Match(text.Replace(" ", ""));
+        if (!m.Success)
+        {
+            error = $"--set 格式錯誤：{text}（例如 hr[10]=1234、coil[0]=ON）";
+            return false;
+        }
+        var space = m.Groups[1].Value;
+        if (!ushort.TryParse(m.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var addr))
+        {
+            error = $"--set 位址超出 0–65535：{text}";
+            return false;
+        }
+        var raw = m.Groups[3].Value;
+        ushort value;
+        if (space is "coil" or "di")
+        {
+            switch (raw.ToUpperInvariant())
+            {
+                case "ON" or "1" or "TRUE": value = 1; break;
+                case "OFF" or "0" or "FALSE": value = 0; break;
+                default:
+                    error = $"--set {space} 的值必須是 ON/OFF/1/0：{text}";
+                    return false;
+            }
+        }
+        else
+        {
+            long v;
+            bool ok = raw.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+                ? long.TryParse(raw.AsSpan(2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out v)
+                : long.TryParse(raw, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out v);
+            if (!ok || v is < -32768 or > 65535)
+            {
+                error = $"--set {space} 的值必須是 -32768–65535 的整數：{text}";
+                return false;
+            }
+            value = (ushort)(v < 0 ? (short)v : v);
+        }
+        preset = new SimPreset(space, addr, value);
+        return true;
+    }
+
+    public void ApplyTo(FakeTransport device)
+    {
+        switch (Space)
+        {
+            case "coil": device.Coils[Address] = Value != 0; break;
+            case "di": device.DiscreteInputs[Address] = Value != 0; break;
+            case "hr": device.HoldingRegisters[Address] = Value; break;
+            default: device.InputRegisters[Address] = Value; break;
+        }
+    }
+
+    public override string ToString() => Space is "coil" or "di"
+        ? $"{Space}[{Address}]={(Value != 0 ? "ON" : "OFF")}"
+        : $"{Space}[{Address}]={Value}";
+}
+
+/// <summary>check --json 的輸出格式。</summary>
+public static class DiagnosticsJson
+{
+    private static readonly JsonSerializerOptions Options = new()
+    {
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+    };
+
+    public static string Serialize(string file, IReadOnlyList<Diagnostic> diagnostics) =>
+        JsonSerializer.Serialize(new
+        {
+            file,
+            ok = !diagnostics.Any(d => d.IsError),
+            errors = diagnostics.Count(d => d.IsError),
+            warnings = diagnostics.Count(d => d.Severity == Severity.Warning),
+            diagnostics = diagnostics.Select(d => new
+            {
+                severity = d.Severity.ToString().ToLowerInvariant(),
+                code = d.Code,
+                message = d.Message,
+                line = d.Span.StartLine,
+                column = d.Span.StartCol,
+                endLine = d.Span.EndLine,
+                endColumn = d.Span.EndCol,
+            }),
+        }, Options);
+}

@@ -1,0 +1,23 @@
+# ModScript
+
+> 操作 Modbus TCP/RTU 裝置的腳本語言（.mbs）與執行器：逐行執行、每一行都看得到封包、可單步 / 斷點 / 停止。C# / .NET 10，提供 CLI（modscript check / run）與 WPF GUI。
+
+撰寫 script 前先讀 skill；沒有使用者明確同意，不要對真實裝置執行（試跑用 `modscript run --sim`）。
+
+## 撰寫 ModScript
+
+- [Skill：工作流程、安全規則、速查](skills/modscript/SKILL.md)
+- [語言參考](skills/modscript/references/language.md)：位址、型別、運算子、陳述句、option、finally
+- [常用寫法](skills/modscript/references/cookbook.md)
+- [診斷代碼與修正](skills/modscript/references/diagnostics.md)
+- [CLI](skills/modscript/references/cli.md)：check --json、run --sim --set、結束代碼、trace 格式
+
+## 開發
+
+- [AGENTS.md](AGENTS.md)：建置、測試、專案結構、慣例
+- [SPEC.md](SPEC.md)：規格
+- [docs/decisions.md](docs/decisions.md)：實作決策
+
+## 範例
+
+- [examples/](examples/)：可通過 check 的範例腳本

@@ -1,0 +1,200 @@
+# 常用寫法
+
+每個範例都是完整、可通過 `modscript check` 的 script（由測試驗證）。位址與數值只是示意，實際要依使用者提供的暫存器表。
+
+## 連線
+
+```mbs
+// Modbus TCP：IP、port（預設 502）、slave id、單次交易逾時
+connect tcp "192.168.1.10:502" unit 1 timeout 1s
+log "connected"
+```
+
+```mbs
+// Modbus RTU：COM 埠、鮑率、同位、停止位元
+connect rtu "COM3" baud 19200 parity E stopbits 1 unit 5 timeout 500ms
+log "connected"
+```
+
+## 讀一組值並記錄
+
+```mbs
+connect tcp "192.168.1.10:502"
+option byteorder = CDAB             // 這台裝置的 32 位元是低字在前
+
+log "狀態字 = {hr[0]}"
+log "溫度 = {ir[10]:f32} °C"
+log "累計 = {ir[20]:u32}"
+log "警報 bit 0–3 = {hr[1].0} {hr[1].1} {hr[1].2} {hr[1].3}"
+log "前 8 個 DI = {di[0..7]}"
+```
+
+## 依手冊的 4xxxx 編號（1-based）
+
+```mbs
+connect tcp "192.168.1.10:502"
+option addressing = one_based       // 從這行起 hr[1] 代表手冊上的 40001
+
+hr[1] = 100                         // 40001
+log "40010 = {hr[10]}"
+```
+
+## 寫入設定值並確認
+
+```mbs
+connect tcp "192.168.1.10:502"
+
+hr[200] = 1500                                  // 設定值
+expect hr[200] == 1500 else fail "設定值寫入後讀回 {hr[200]}"
+```
+
+## 啟動 → 等待回應 → 一定要復歸
+
+```mbs
+connect tcp "192.168.1.10:502"
+option wait_every = 50ms
+
+coil[0] = ON                                    // 啟動命令
+wait di[0] == ON timeout 5s else fail "5 秒內沒有進入運轉"
+log "運轉中"
+
+delay 10s
+expect ir[5] == 0 else fail "異常代碼 {ir[5]}"
+
+finally {
+    coil[0] = OFF                               // 無論成功、失敗或被停止都會關掉
+}
+```
+
+## 等待數值進入範圍
+
+同一次輪詢內 `ir[0]:f32` 只讀一次，兩個比較用的是同一個值。
+
+```mbs
+connect tcp "192.168.1.10:502"
+wait ir[0]:f32 >= 49.5 and ir[0]:f32 <= 50.5 every 200ms timeout 30s else fail "頻率沒有穩定在 50 Hz（最後 {ir[0]:f32}）"
+log "頻率穩定"
+```
+
+## 緩慢調整設定值（ramp）
+
+```mbs
+connect tcp "192.168.1.10:502"
+
+repeat 11 as i {
+    hr[100] = i * 100                           // 0, 100, ..., 1000
+    delay 500ms
+}
+log "ramp 完成"
+
+finally {
+    hr[100] = 0
+}
+```
+
+## 測試流程（多個檢查點）
+
+```mbs
+connect tcp "192.168.1.10:502"
+
+log "1. 檢查待機狀態"
+expect hr[0] == 0 else fail "狀態字應為 0，實際 {hr[0]}"
+expect di[0] == OFF else fail "門應該是關的"
+
+log "2. 送出測試命令"
+hr[10] = 1
+wait hr[11] == 1 timeout 3s else fail "沒有收到 ACK"
+
+log "3. 檢查結果"
+expect ir[0]:f32 > 20.0 else fail "輸出過低：{ir[0]:f32}"
+log "全部通過"
+
+finally {
+    hr[10] = 0
+}
+```
+
+## 監看迴圈（直到條件成立或使用者停止）
+
+```mbs
+connect tcp "192.168.1.10:502"
+
+loop {
+    log "壓力 = {ir[0]:f32} bar"
+    if di[3] == ON {
+        log "收到結束訊號"
+        break
+    }
+    delay 1s
+}
+```
+
+## 有時間上限的條件迴圈
+
+```mbs
+connect tcp "192.168.1.10:502"
+
+let count = 0
+while hr[50] != 0 timeout 20s {
+    let count = count + 1
+    delay 200ms
+}
+log "等了 {count} 次"
+```
+
+## 同一條 RTU 匯流排上的多台裝置
+
+```mbs
+connect rtu "COM3" baud 9600 unit 1
+
+repeat 3 as n {
+    unit n + 1                                  // 切換 slave 1、2、3
+    log "slave {n + 1} 狀態 = {hr[0]}"
+    delay 100ms
+}
+```
+
+## 32 位元 / 浮點數與 byteorder
+
+```mbs
+connect tcp "192.168.1.10:502"
+option byteorder = CDAB
+
+hr[20]:f32 = 12.5                               // 2 個暫存器
+hr[22]:i32 = -100000
+hr[24]:u32 = 4000000000
+hr[30]:f64 = 0.001                              // 4 個暫存器
+log "{hr[20]:f32} {hr[22]:i32} {hr[24]:u32} {hr[30]:f64}"
+log "原始暫存器 {hr[20..21]}"                  // 檢查順序用
+```
+
+## bit 操作
+
+```mbs
+connect tcp "192.168.1.10:502"
+
+hr[0].3 = ON                                    // 只改 bit 3（先讀再寫）
+hr[1] = hr[1] | 0x0010                          // 一次設好 bit 4（同一行只讀一次）
+hr[2] = hr[2] & (~0x0001 & 0xFFFF)              // 清 bit 0；~ 是 64 位元，要遮回 16 位元
+let n = 5
+log "bit {n} = {(hr[3] >> n) & 1}"              // bit 索引是變數時用位移
+```
+
+## 脈衝（pulse）
+
+```mbs
+connect tcp "192.168.1.10:502"
+
+coil[4] = ON
+delay 200ms
+coil[4] = OFF
+```
+
+## 裝置只支援 FC16
+
+```mbs
+connect tcp "192.168.1.10:502"
+option write_mode = fc16                        // 單一暫存器寫入也改用 FC16
+
+hr[0] = 1
+```

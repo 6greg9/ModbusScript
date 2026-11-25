@@ -41,6 +41,25 @@ dotnet run --project src/ModScript.Cli -- run examples/basic_io.mbs --trace
 
 - Ctrl+C 停止（會執行 `finally`），再按一次強制結束。
 - 結束代碼：0 完成、1 失敗、2 已停止、3 靜態檢查錯誤、4 參數或檔案錯誤。
+- `check --json`：診斷以 JSON 輸出（給工具與 AI agent 解析）。
+- `run --sim [--set hr[10]=1234 ...]`：用記憶體內的模擬裝置試跑，不連線到真實設備。
+
+完整說明見 [skills/modscript/references/cli.md](skills/modscript/references/cli.md)。
+
+## 給 AI Agent
+
+專案內附一份 [Agent Skills](https://agentskills.io) 格式的 skill，讓 AI agent 能正確撰寫、檢查與試跑 ModScript：
+
+| 檔案 | 用途 |
+|---|---|
+| [skills/modscript/SKILL.md](skills/modscript/SKILL.md) | 安全規則、工作流程、速查表、常見錯誤 |
+| [skills/modscript/references/](skills/modscript/references/) | 語言參考、常用寫法、診斷代碼、CLI |
+| [AGENTS.md](AGENTS.md) | 給編碼 agent 的專案說明（Codex、Cursor、Copilot 等會讀） |
+| [CLAUDE.md](CLAUDE.md) | Claude Code 的入口（引用 AGENTS.md） |
+| [.claude/skills/modscript/](.claude/skills/modscript/SKILL.md) | 讓 Claude Code 在這個專案裡自動發現 skill |
+| [llms.txt](llms.txt) | 文件索引 |
+
+文件中的 ` ```mbs ` 範例都有測試檢查，語言行為改變時測試會提醒同步更新文件。
 
 ## GUI
 

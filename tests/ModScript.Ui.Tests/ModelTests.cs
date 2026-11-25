@@ -73,6 +73,20 @@ public class LineStateTrackerTests
     }
 
     [Fact]
+    public void IsEmpty_CoversEveryKindOfState()
+    {
+        var t = Tracker();
+        Assert.True(t.IsEmpty);
+        t.Apply(new Paused(TestSupport.T0, TestSupport.L(4), PauseReason.Step));
+        Assert.False(t.IsEmpty);                     // 只有暫停位置也算有狀態
+        t.Reset(null);
+        t.Apply(Wait(8, 1, "0"));
+        Assert.False(t.IsEmpty);
+        t.Reset(null);
+        Assert.True(t.IsEmpty);
+    }
+
+    [Fact]
     public void IgnoresFrames_WithoutBumpingVersion()
     {
         var t = Tracker();

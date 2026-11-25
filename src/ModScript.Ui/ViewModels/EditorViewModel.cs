@@ -35,6 +35,15 @@ public sealed partial class EditorViewModel : ObservableObject, IDisposable
             .Subscribe(r => Diagnostics = r.Diagnostics));
 
         Document.Changed += (_, _) => RaiseBreakpointsChangedIfMoved();
+
+        // 行狀態是以行號記錄的：執行結束後一改動文字，行號就可能對不上，所以清掉上次的執行結果。
+        // 執行中編輯器是唯讀的，不會走到這裡。
+        Document.TextChanged += (_, _) =>
+        {
+            if (IsReadOnly || Tracker.IsEmpty) return;
+            Tracker.Reset(null);
+            NotifyVisualsChanged();
+        };
     }
 
     public TextDocument Document { get; }

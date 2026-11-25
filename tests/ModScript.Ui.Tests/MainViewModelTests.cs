@@ -240,6 +240,48 @@ public class MainViewModelTests
     });
 
     [Fact]
+    public void EditingAfterRun_ClearsLineStates() => OnDispatcher(async s =>
+    {
+        var f = VmFixture.Create(s);
+        var vm = f.Vm;
+        vm.Editor.Load(C + "hr[0] = 1\nrepeat 2 as i {\n  hr[1] = i\n}");
+        await vm.RunCommand.Execute();
+        await WaitUntil(() => vm.RunState == RunState.Idle && vm.StateText == "完成");
+        Assert.Equal(LineStatus.Done, vm.Editor.Tracker.StatusOf(2));
+        Assert.Equal(2, vm.Editor.Tracker.LoopCountOf(3));
+
+        int redraws = 0;
+        vm.Editor.VisualsChanged += (_, _) => redraws++;
+        vm.Editor.Document.Insert(0, "// 新增一行，行號全部往下移\n");
+        Assert.True(vm.Editor.Tracker.IsEmpty);
+        Assert.Equal(LineStatus.None, vm.Editor.Tracker.StatusOf(3));
+        Assert.Null(vm.Editor.Tracker.LoopCountOf(3));
+        Assert.Equal(1, redraws);
+
+        vm.Editor.Document.Insert(0, " ");                 // 已經清空，不需要再重繪
+        Assert.Equal(1, redraws);
+    });
+
+    [Fact]
+    public void LineStates_NotClearedWhileRunning() => OnDispatcher(async s =>
+    {
+        var f = VmFixture.Create(s);
+        var vm = f.Vm;
+        vm.Editor.Load(C + "hr[0] = 1\nhr[0] = 2");
+        vm.Editor.ToggleBreakpoint(3);
+        await vm.RunCommand.Execute();
+        await WaitUntil(() => vm.Editor.Tracker.PausedLine == 3 && vm.Editor.IsReadOnly);
+        Assert.Equal(LineStatus.Done, vm.Editor.Tracker.StatusOf(2));
+
+        vm.Editor.Document.Insert(vm.Editor.Document.TextLength, "\n");   // 執行中（唯讀）不清除
+        Assert.Equal(LineStatus.Done, vm.Editor.Tracker.StatusOf(2));
+        Assert.Equal(3, vm.Editor.Tracker.PausedLine);
+
+        await vm.StopCommand.Execute();
+        await WaitUntil(() => vm.RunState == RunState.Idle);
+    });
+
+    [Fact]
     public void DeviceMode_WhenSimulatorUnchecked() => OnDispatcher(async s =>
     {
         var f = VmFixture.Create(s);

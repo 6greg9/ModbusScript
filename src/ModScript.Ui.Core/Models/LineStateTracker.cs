@@ -30,7 +30,9 @@ public sealed class LineStateTracker
     public int? PausedLine { get; private set; }
     public PauseReason? PauseReason { get; private set; }
 
-    public bool IsEmpty => _status.Count == 0;
+    /// <summary>沒有任何要顯示的執行結果（行狀態、迴圈圈數、wait 資訊、目前 / 暫停位置）。</summary>
+    public bool IsEmpty => _status.Count == 0 && _loopCounts.Count == 0 && _waits.Count == 0
+                           && CurrentLine is null && PausedLine is null;
 
     public void Reset(ScriptNode? script)
     {

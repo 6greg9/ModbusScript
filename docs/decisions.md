@@ -205,6 +205,7 @@ WPF（.NET 8）+ AvalonEdit 編輯器。MVVM 同時使用 CommunityToolkit.Mvvm 
 **D-033 行狀態與迴圈圈數**
 顏色：執行中（黃）、等待（橘，行尾顯示輪詢次數與最後值）、完成（綠）、失敗（紅）、停止（灰）；暫停行為藍底加左側色條，margin 顯示箭頭。
 迴圈圈數：執行開始時由 AST 算出每個陳述句外層的迴圈行，`LineEntered.LoopIterations` 由外到內對應，於迴圈行尾顯示「第 N 圈」。停在迴圈內第一行之前（`Paused` 先於 `LineEntered`）時，圈數會在該行真正開始後才更新。
+執行結果在執行結束後保留，直到下次執行、開新檔、開檔，或**編輯文字**為止。行狀態以行號記錄，一旦增刪行就會對到錯的行，所以只要在閒置時改動文字就整個清除（不嘗試跟著文字移動）。執行中編輯器唯讀，不受影響。
 
 **D-034 EditorViewModel 持有 AvalonEdit 的 TextDocument**
 TextDocument 不是視覺元件，放在 ViewModel 可以用 `TextAnchor` 讓斷點跟著插入 / 刪除的文字移動，並在背景以不可變的 snapshot 做即時檢查。斷點行改變時同步給 `IScriptRunService`（執行中也會立即套用到 ExecutionControl）。

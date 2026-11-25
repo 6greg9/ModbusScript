@@ -31,6 +31,7 @@ dotnet test
 ```powershell
 dotnet run --project src/ModScript.Cli -- check examples/basic_io.mbs
 dotnet run --project src/ModScript.Cli -- run examples/basic_io.mbs --trace
+dotnet run --project src/ModScript.Cli -- run examples/showcase.mbs --sim   # 不需要設備，展示所有語法（含 try / catch / retry）
 ```
 
 ```

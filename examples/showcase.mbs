@@ -5,7 +5,7 @@
 // ── 1. 連線放在 try 開頭：斷線時由最下面的 catch comm 重連 ──
 let failures = 0
 try {
-    connect tcp "192.168.1.10:502" unit 1 timeout 2s
+    connect tcp "192.168.1.87:502" unit 1 timeout 2s
     let failures = 0                // 連上了就把外層的失敗計數歸零
     option byteorder = CDAB         // 32 位元值低字在前（很多 PLC 是這樣）
     option wait_every = 50ms

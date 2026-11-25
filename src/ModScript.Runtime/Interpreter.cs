@@ -441,16 +441,24 @@ public sealed class Interpreter
         return d.V;
     }
 
+    /// <summary>
+    /// 至少等待 <paramref name="t"/>（以 Stopwatch 量測，見 D-016）。
+    /// Task.Delay(TimeSpan) 會把毫秒無條件捨去（0.7ms 變成 Delay(0) 立刻完成），
+    /// 而且依系統 tick 計時，可能比要求的時間早約 1ms 完成；不足的部分以無條件進位的毫秒補等。
+    /// </summary>
     private static async Task DelayAsync(TimeSpan t, CancellationToken ct)
     {
-        var max = TimeSpan.FromMilliseconds(int.MaxValue - 1);
-        while (t > max)
+        ct.ThrowIfCancellationRequested();
+        if (t <= TimeSpan.Zero) return;
+        const double maxMs = int.MaxValue - 1;
+        var start = Stopwatch.GetTimestamp();
+        while (true)
         {
-            await Task.Delay(max, ct).ConfigureAwait(false);
-            t -= max;
+            var remaining = t - Stopwatch.GetElapsedTime(start);
+            if (remaining <= TimeSpan.Zero) return;
+            var ms = Math.Min(Math.Ceiling(remaining.TotalMilliseconds), maxMs);
+            await Task.Delay(TimeSpan.FromMilliseconds(ms), ct).ConfigureAwait(false);
         }
-        if (t > TimeSpan.Zero) await Task.Delay(t, ct).ConfigureAwait(false);
-        else ct.ThrowIfCancellationRequested();
     }
 
     // ───────────── 迴圈 ─────────────

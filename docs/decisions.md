@@ -119,6 +119,7 @@ f32 讀回時轉成「該 float 的最短十進位表示」對應的 double，`h
 **D-016 wait 的細節（M3）**
 - 至少求值一次；逾時前最後一次的等待會縮短為剩餘時間，然後再求值一次才判定逾時。
 - `LineWaiting.LastValue`：條件是比較運算時為**左運算元**的值（`wait hr[100].3 == 1` 顯示 `0`/`1`），否則為整個條件的值。
+- 兩次輪詢之間、以及 `delay`，等待時間**至少**是要求的時間（以 `Stopwatch` 量測），可以晚、不會早；不足時以無條件進位的毫秒補等。原因：`Task.Delay(TimeSpan)` 會把毫秒無條件捨去，逾時前剩餘時間不到 1ms 時變成 `Task.Delay(0)` 立刻完成，`wait` 就在最後不到 1ms 內連續輪詢（FakeTransport 上量到 140 次；真實裝置上就是多送的封包）；另外它依系統 tick 計時，計時器解析度 1ms 時可能比要求早約 0.1–1ms 完成（量到 every 10ms 時間隔 9.98ms）。`InterpreterTests.Wait_UsesOptionWaitEvery` 在整個方案並行測試時偶發得到 39、117 次就是前者：每次最後一段剩餘時間落在 1ms 內的機率取決於時序。最後一次等待因進位與計時器粒度，逾時判定最多晚約一個系統 tick。
 
 **D-017 迴圈最小間隔（M3）**
 規格 6.5 要求迭代之間至少 1ms。Windows 上 `Task.Delay(1)` 實際約 15ms，所以改為「量測本次迭代耗時，不足 1ms 時以 `Task.Yield()` 補足」。可由 `InterpreterOptions.MinLoopIteration` 調整。

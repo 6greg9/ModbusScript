@@ -240,6 +240,39 @@ public class InterpreterTests
     }
 
     [Fact]
+    public async Task Wait_SubMillisecondRemaining_DoesNotBusyPoll()
+    {
+        // 第一次輪詢後剩餘時間 < 1ms。Task.Delay(TimeSpan) 會把毫秒無條件捨去，
+        // 舊版變成 Task.Delay(0) 立刻完成，在逾時前的最後不到 1ms 內連續輪詢數十到上百次。
+        var o = await Run(Connect + "wait hr[0] == 1 every 10ms timeout 1ms");
+        Assert.Equal("MS3003", o.Result.Error!.Code);
+        Assert.InRange(o.Events.OfType<LineWaiting>().Count(), 1, 2);
+    }
+
+    [Fact]
+    public async Task Wait_PollIntervalIsNeverShorterThanEvery()
+    {
+        var fake = new FakeTransport();
+        var stamps = new List<long>();
+        fake.BeforeRequest = c => { if (c.FunctionCode == FC.ReadHoldingRegisters) stamps.Add(Stopwatch.GetTimestamp()); };
+        var o = await Run(Connect + "option wait_every = 10ms\nwait hr[0] == 1 timeout 300ms", fake);
+        Assert.Equal("MS3003", o.Result.Error!.Code);
+        // 最後一次間隔會縮短為剩餘時間（D-016），不檢查
+        var gaps = stamps.Zip(stamps.Skip(1), (a, b) => Stopwatch.GetElapsedTime(a, b).TotalMilliseconds).SkipLast(1).ToList();
+        Assert.NotEmpty(gaps);
+        Assert.All(gaps, g => Assert.True(g >= 10, $"輪詢間隔 {g:F2}ms 短於 every 10ms；全部：{string.Join(", ", gaps.Select(x => x.ToString("F1")))}"));
+    }
+
+    [Fact]
+    public async Task Delay_IsNeverShorterThanRequested()
+    {
+        var sw = Stopwatch.StartNew();
+        var o = await Run(Connect + "repeat 10 {\n  delay 10ms\n}");
+        Assert.Equal(FinishStatus.Completed, o.Result.Status);
+        Assert.True(sw.Elapsed >= TimeSpan.FromMilliseconds(100), $"10 次 delay 10ms 只花了 {sw.Elapsed.TotalMilliseconds:F1}ms");
+    }
+
+    [Fact]
     public async Task While_Timeout_Fails()
     {
         var o = await Run(Connect + "while hr[0] == 0 timeout 100ms {\n  delay 10ms\n}");

@@ -1,0 +1,440 @@
+using Antlr4.Runtime;
+using ModScript.Language.Ast;
+using ModScript.Language.Grammar;
+
+namespace ModScript.Language.Completion;
+
+/// <summary>
+/// 補全結果。<see cref="StartOffset"/> 起到游標之間的文字（<see cref="Prefix"/>）會被選中的候選取代。
+/// <see cref="Items"/> 是這個位置的所有候選（未依 Prefix 篩選）。
+/// </summary>
+public sealed record CompletionResult(int StartOffset, string Prefix, IReadOnlyList<CompletionItem> Items, bool TriggerOnEmptyPrefix)
+{
+    /// <summary>依 Prefix 篩選後的候選：前綴相符在前，其次是包含；比對不分大小寫。</summary>
+    public IReadOnlyList<CompletionItem> Matching => ScriptCompletion.Filter(Items, Prefix);
+
+    /// <summary>
+    /// 是否該開出清單。自動跳出時：沒有相符、或只剩一個而且已經完全打完就不開；
+    /// Prefix 為空時只在 <see cref="TriggerOnEmptyPrefix"/> 的位置開（例如 option 後面）。
+    /// 手動（Ctrl+Space）時只要有相符就開。
+    /// </summary>
+    public bool ShouldOpen(bool explicitRequest)
+    {
+        var m = Matching;
+        if (m.Count == 0) return false;
+        if (explicitRequest) return true;
+        if (Prefix.Length == 0 && !TriggerOnEmptyPrefix) return false;
+        return !(m.Count == 1 && m[0].Text == Prefix);
+    }
+}
+
+/// <summary>
+/// 編輯器自動完成（D-045）。打字到一半時 script 通常是語法錯的，所以不做完整 parse，
+/// 而是看游標前面的文字判斷情境：目前這一行自己掃描（處理還沒關的字串與插值），
+/// 前面的行用 lexer 切 token，以大括號追蹤區塊（迴圈、catch、finally）與變數範圍。
+/// </summary>
+public static class ScriptCompletion
+{
+    private enum BlockKind { Other, If, Loop, Try, Catch, Finally }
+
+    private sealed class Block(BlockKind kind)
+    {
+        public BlockKind Kind { get; } = kind;
+        public List<string> Variables { get; } = new();
+        /// <summary>try 與其 catch 子句共用：這組 try 已經用過的錯誤類別。</summary>
+        public HashSet<string> UsedKinds { get; set; } = new();
+    }
+
+    private sealed class State
+    {
+        public List<Block> Stack { get; } = [new Block(BlockKind.Other)];   // [0] 為檔案最外層
+        public Block? LastClosed { get; set; }
+        public bool HasFinally { get; set; }
+
+        public bool InLoop => Stack.Any(b => b.Kind == BlockKind.Loop);
+        public bool InCatch => Stack.Any(b => b.Kind == BlockKind.Catch);
+        public bool InFinally => Stack.Any(b => b.Kind == BlockKind.Finally);
+        public bool AtTopLevel => Stack.Count == 1;
+
+        public IEnumerable<string> VisibleVariables() =>
+            Stack.AsEnumerable().Reverse().SelectMany(b => b.Variables).Distinct();
+
+        public bool IsDeclared(string name) => Stack.Any(b => b.Variables.Contains(name));
+    }
+
+    private static readonly string[] Spaces = ["coil", "di", "hr", "ir"];
+    private static readonly string[] Constants = ["ON", "OFF", "true", "false"];
+    private static readonly string[] Types = ["u16", "i16", "u32", "i32", "f32", "f64"];
+    private static readonly string[] WaitModifiers = ["every", "timeout", "else"];
+
+    // ───────────────────────── 進入點 ─────────────────────────
+
+    /// <summary>游標在 <paramref name="offset"/> 時的候選；這個位置不該補全（註解、字串文字、數字中間…）時回傳 null。</summary>
+    public static CompletionResult? Complete(string text, int offset)
+    {
+        offset = Math.Clamp(offset, 0, text.Length);
+        int lineStart = offset == 0 ? 0 : text.LastIndexOf('\n', offset - 1) + 1;
+        var before = text[lineStart..offset];
+
+        var scan = ScanLine(before);
+        if (scan.Kind is LineKind.Comment or LineKind.StringText) return null;
+        int ctxStart = scan.Kind == LineKind.Interpolation ? scan.InterpolationStart : 0;
+        var ctx = before[ctxStart..];
+
+        int p = ctx.Length;
+        while (p > 0 && IsIdentChar(ctx[p - 1])) p--;
+        var prefix = ctx[p..];
+        if (prefix.Length > 0 && char.IsDigit(prefix[0])) return null;   // 數字、時間（500ms）
+        if (p > 0 && ctx[p - 1] == '.') return null;                     // bit 索引、範圍
+
+        var state = Analyze(text, lineStart);
+        var tokens = Lex(ctx[..p]);
+        var (items, trigger) = scan.Kind == LineKind.Interpolation
+            ? WithTypes(Expression(tokens, state, []), tokens)
+            : LineContext(tokens, state);
+        if (items is null || items.Count == 0) return null;
+        return new CompletionResult(lineStart + ctxStart + p, prefix, items, trigger);
+    }
+
+    /// <summary>依前綴篩選：前綴相符在前，其次是包含；不分大小寫；各組內維持原順序。</summary>
+    public static IReadOnlyList<CompletionItem> Filter(IReadOnlyList<CompletionItem> items, string prefix)
+    {
+        if (prefix.Length == 0) return items;
+        var starts = items.Where(i => i.Text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+        var contains = items.Where(i => !i.Text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                                        && i.Text.Contains(prefix, StringComparison.OrdinalIgnoreCase));
+        return starts.Concat(contains).ToList();
+    }
+
+    public static bool IsIdentChar(char c) => c is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9') or '_';
+
+    // ───────────────────────── 目前這一行：字串、註解、插值 ─────────────────────────
+
+    private enum LineKind { Code, Comment, StringText, Interpolation }
+
+    private readonly record struct LineScan(LineKind Kind, int InterpolationStart);
+
+    private static LineScan ScanLine(string s)
+    {
+        bool inString = false;
+        int interp = -1;
+        for (int i = 0; i < s.Length; i++)
+        {
+            char c = s[i];
+            char next = i + 1 < s.Length ? s[i + 1] : '\0';
+            if (!inString)
+            {
+                if (c == '"') { inString = true; interp = -1; }
+                else if (c == '#' || (c == '/' && next == '/')) return new LineScan(LineKind.Comment, 0);
+                continue;
+            }
+            if (interp >= 0)
+            {
+                if (c == '}') interp = -1;
+                else if (c == '"') { inString = false; interp = -1; }
+                continue;
+            }
+            switch (c)
+            {
+                case '\\': i++; break;
+                case '"': inString = false; break;
+                case '{' when next == '{': i++; break;
+                case '{': interp = i + 1; break;
+                case '}' when next == '}': i++; break;
+            }
+        }
+        if (!inString) return new LineScan(LineKind.Code, 0);
+        return interp >= 0 ? new LineScan(LineKind.Interpolation, interp) : new LineScan(LineKind.StringText, 0);
+    }
+
+    // ───────────────────────── 前面的行：區塊與變數 ─────────────────────────
+
+    private static List<IToken> Lex(string text)
+    {
+        var lexer = new ModScriptLexer(new AntlrInputStream(text));
+        lexer.RemoveErrorListeners();
+        return lexer.GetAllTokens().Where(t => t.Channel == TokenConstants.DefaultChannel && t.Type != ModScriptLexer.NL).ToList();
+    }
+
+    private static bool IsKeyword(IToken t, string word) => t.Type != ModScriptLexer.ID && t.Type != ModScriptLexer.STRING && t.Text == word;
+
+    private static State Analyze(string text, int lineStart)
+    {
+        var state = new State();
+        var lexer = new ModScriptLexer(new AntlrInputStream(text));
+        lexer.RemoveErrorListeners();
+        var all = lexer.GetAllTokens().Where(t => t.Channel == TokenConstants.DefaultChannel).ToList();
+        state.HasFinally = all.Any(t => IsKeyword(t, "finally"));
+
+        var line = new List<IToken>();
+        foreach (var t in all)
+        {
+            if (t.StartIndex >= lineStart) break;
+            if (t.Type == ModScriptLexer.NL)
+            {
+                ApplyLine(line, state);
+                line.Clear();
+            }
+            else line.Add(t);
+        }
+        ApplyLine(line, state);
+        return state;
+    }
+
+    /// <summary>套用一整行（前面已完成的行）對區塊與變數的影響。</summary>
+    private static void ApplyLine(List<IToken> line, State state)
+    {
+        if (line.Count == 0) return;
+        int k = 0;
+        while (k < line.Count && line[k].Text == "}") { Pop(state); k++; }
+        if (k == line.Count) return;
+
+        var first = line[k];
+        string? pendingVar = null;
+        for (int i = k; i < line.Count; i++)
+        {
+            var t = line[i];
+            if (IsKeyword(t, "let") && i + 1 < line.Count && line[i + 1].Type == ModScriptLexer.ID)
+                Declare(state, line[i + 1].Text);
+            else if (IsKeyword(t, "as") && i + 1 < line.Count && line[i + 1].Type == ModScriptLexer.ID)
+                pendingVar = line[i + 1].Text;
+            else if (t.Text == "{" && t.Type != ModScriptLexer.STRING)
+            {
+                var block = new Block(KindOf(first));
+                if (block.Kind == BlockKind.Catch)
+                {
+                    if (state.LastClosed is { Kind: BlockKind.Try or BlockKind.Catch } prev && k > 0) block.UsedKinds = prev.UsedKinds;
+                    foreach (var kind in line.Skip(k + 1).TakeWhile(x => x.Text != "{").Where(x => x.Text != ","))
+                        block.UsedKinds.Add(kind.Text);
+                }
+                if (block.Kind == BlockKind.Try) block.UsedKinds = new HashSet<string>();
+                if (pendingVar is not null) block.Variables.Add(pendingVar);
+                state.Stack.Add(block);
+                pendingVar = null;
+            }
+            else if (t.Text == "}") Pop(state);
+        }
+    }
+
+    private static BlockKind KindOf(IToken first) => first.Text switch
+    {
+        "if" or "else" => BlockKind.If,
+        "repeat" or "while" or "loop" => BlockKind.Loop,
+        "try" => BlockKind.Try,
+        "catch" => BlockKind.Catch,
+        "finally" => BlockKind.Finally,
+        _ => BlockKind.Other,
+    };
+
+    private static void Pop(State state)
+    {
+        if (state.Stack.Count <= 1) return;
+        state.LastClosed = state.Stack[^1];
+        state.Stack.RemoveAt(state.Stack.Count - 1);
+    }
+
+    private static void Declare(State state, string name)
+    {
+        if (!state.IsDeclared(name)) state.Stack[^1].Variables.Add(name);
+    }
+
+    // ───────────────────────── 目前這一行：情境 ─────────────────────────
+
+    private static (IReadOnlyList<CompletionItem>? Items, bool Trigger) LineContext(List<IToken> tokens, State state)
+    {
+        // 行首的 } 先關掉區塊（例如 } else {、} catch comm {）
+        int k = 0;
+        while (k < tokens.Count && tokens[k].Text == "}") { Pop(state); k++; }
+        var rest = tokens.Skip(k).ToList();
+
+        if (rest.Count == 0)
+        {
+            if (k == 0) return (StatementStart(state), false);
+            var after = new List<CompletionItem>();
+            if (state.LastClosed?.Kind == BlockKind.If) after.Add(CompletionCatalog.Keyword("else"));
+            if (state.LastClosed?.Kind is BlockKind.Try or BlockKind.Catch) after.Add(CompletionCatalog.Keyword("catch"));
+            return (after, false);
+        }
+
+        var first = rest[0];
+        var last = rest[^1];
+        switch (first.Text)
+        {
+            case "else" when k > 0:
+                if (rest.Count == 1) return ([CompletionCatalog.Keyword("if")], false);
+                return IsKeyword(rest[1], "if") ? (Expression(rest.Skip(2).ToList(), state, []), false) : (null, false);
+
+            case "catch" when k > 0:
+                if (!IsKeyword(last, "catch") && last.Text != ",") return (null, false);
+                var used = new HashSet<string>(rest.Skip(1).Where(t => t.Text != ",").Select(t => t.Text));
+                if (state.LastClosed is { Kind: BlockKind.Try or BlockKind.Catch } group) used.UnionWith(group.UsedKinds);
+                return (Enum.GetValues<ErrorKind>()
+                    .Where(e => !used.Contains(e.Keyword()))
+                    .Select(e => new CompletionItem(e.Keyword(), CompletionKind.ErrorKind, CompletionCatalog.ErrorKinds[e]))
+                    .ToList(), true);
+
+            case "connect":
+                return (Connect(rest), true);
+
+            case "option":
+                if (rest.Count == 1)
+                    return (CompletionCatalog.OptionKeys.Select(o => new CompletionItem(o.Key, CompletionKind.Option, o.Value)).ToList(), true);
+                if (rest.Count == 3 && rest[2].Text == "=" && CompletionCatalog.OptionValues.TryGetValue(rest[1].Text, out var values))
+                    return (values.Select(v => new CompletionItem(v.Value, CompletionKind.Option, v.Description)).ToList(), true);
+                return (null, false);
+
+            case "let":
+                int eq = rest.FindIndex(t => t.Text == "=");
+                return eq < 0 ? (null, false) : WithTypes(Expression(rest.Skip(eq + 1).ToList(), state, []), rest);
+
+            case "unit" or "delay" or "if":
+                return WithTypes(Expression(rest.Skip(1).ToList(), state, []), rest);
+
+            case "wait":
+                return WithTypes(Clauses(rest, state, WaitModifiers), rest);
+            case "expect":
+                return WithTypes(Clauses(rest, state, ["else"]), rest);
+            case "while":
+                return WithTypes(Clauses(rest, state, ["timeout"]), rest);
+            case "repeat":
+                if (rest.Any(t => IsKeyword(t, "as"))) return (null, false);
+                return WithTypes(Expression(rest.Skip(1).ToList(), state, ["as"], logic: false), rest);   // 次數是整數
+
+            case "coil" or "di" or "hr" or "ir":
+                int assign = rest.FindIndex(t => t.Text == "=");
+                var exprTokens = assign < 0 ? rest : rest.Skip(assign + 1).ToList();
+                if (assign < 0 && EndsOperand(last)) return (null, false);   // hr[0]▌ 後面只能接 = 或 :
+                return WithTypes(Expression(exprTokens, state, []), rest);
+        }
+        return (null, false);
+    }
+
+    /// <summary>位址後的 :（hr[0]:▌）一律給型別，並自動跳出。</summary>
+    private static (IReadOnlyList<CompletionItem>? Items, bool Trigger) WithTypes(IReadOnlyList<CompletionItem>? items, List<IToken> tokens)
+    {
+        if (TypeContext(tokens) is { } types) return (types, true);
+        return (items, false);
+    }
+
+    private static IReadOnlyList<CompletionItem>? TypeContext(List<IToken> tokens)
+    {
+        if (tokens.Count < 2 || tokens[^1].Text != ":" || tokens[^2].Text != "]") return null;
+        int depth = 0;
+        for (int i = tokens.Count - 2; i >= 0; i--)
+        {
+            if (tokens[i].Text == "]") depth++;
+            else if (tokens[i].Text == "[" && --depth == 0)
+            {
+                if (i == 0 || tokens[i - 1].Text is not ("hr" or "ir")) return [];
+                return Types.Select(t => CompletionCatalog.Keyword(t, CompletionKind.Type)).ToList();
+            }
+        }
+        return null;
+    }
+
+    private static IReadOnlyList<CompletionItem>? Connect(List<IToken> rest)
+    {
+        if (rest.Count == 1) return [CompletionCatalog.Keyword("tcp"), CompletionCatalog.Keyword("rtu")];
+        if (rest.Count < 3 || rest[2].Type != ModScriptLexer.STRING) return null;
+        var opts = rest.Skip(3).ToList();
+        if (opts.Count % 2 == 1)
+            return opts[^1].Text == "parity"
+                ? CompletionCatalog.ParityValues.Select(v => new CompletionItem(v.Value, CompletionKind.Option, v.Description)).ToList()
+                : null;
+        var allowed = rest[1].Text == "rtu" ? new[] { "baud", "parity", "stopbits", "unit", "timeout" } : ["unit", "timeout"];
+        var used = opts.Where((_, i) => i % 2 == 0).Select(t => t.Text).ToHashSet();
+        return allowed.Where(o => !used.Contains(o))
+            .Select(o => new CompletionItem(o, CompletionKind.Option, CompletionCatalog.ConnectOptions[o])).ToList();
+    }
+
+    /// <summary>
+    /// wait / expect / while：條件之後依序可接的關鍵字（wait 是 every → timeout → else）。
+    /// 已寫過的、以及順序在它之前的都不再列出；else 後面只能接 fail。
+    /// </summary>
+    private static IReadOnlyList<CompletionItem>? Clauses(List<IToken> rest, State state, string[] modifiers)
+    {
+        if (IsKeyword(rest[^1], "else")) return [CompletionCatalog.Keyword("fail")];
+        int lastIdx = -1, lastMod = -1;
+        for (int i = 1; i < rest.Count; i++)
+        {
+            int m = Array.IndexOf(modifiers, rest[i].Text);
+            if (m >= 0 && rest[i].Type != ModScriptLexer.ID) { lastIdx = i; lastMod = m; }
+        }
+        if (lastMod >= 0 && modifiers[lastMod] == "else") return null;   // else fail "…" 之後
+        var remaining = modifiers.Skip(lastMod + 1).ToArray();
+        // every / timeout 後面是時間，不接 and / or
+        return Expression(rest.Skip(lastIdx < 0 ? 1 : lastIdx + 1).ToList(), state, remaining, logic: lastMod < 0);
+    }
+
+    // ───────────────────────── 運算式 ─────────────────────────
+
+    /// <summary>
+    /// 運算式位置的候選。最後一個 token 是運算元（值、變數、位址…）時，後面只能接運算子：
+    /// 列出 <paramref name="modifiers"/>（例如 wait 的 every）與 and / or；否則列出值。
+    /// </summary>
+    private static IReadOnlyList<CompletionItem>? Expression(List<IToken> tokens, State state, string[] modifiers, bool logic = true)
+    {
+        if (tokens.Count > 0 && EndsOperand(tokens[^1]))
+        {
+            var after = modifiers.Select(m => CompletionCatalog.Keyword(m)).ToList();
+            if (logic && !InsideBrackets(tokens))
+                after.AddRange([CompletionCatalog.Keyword("and"), CompletionCatalog.Keyword("or")]);
+            return after;
+        }
+        if (tokens.Count > 0 && !StartsOperand(tokens[^1])) return null;
+
+        var items = new List<CompletionItem>();
+        items.AddRange(state.VisibleVariables().Select(v => new CompletionItem(v, CompletionKind.Variable, "變數")));
+        if (state.InCatch)
+            items.AddRange(CompletionCatalog.ErrorVariables.Select(v => new CompletionItem(v.Key, CompletionKind.Variable, v.Value)));
+        items.AddRange(Spaces.Select(s => CompletionCatalog.Keyword(s, CompletionKind.AddressSpace)));
+        items.AddRange(Constants.Select(c => CompletionCatalog.Keyword(c, CompletionKind.Constant)));
+        items.Add(CompletionCatalog.Keyword("not"));
+        return items;
+    }
+
+    private static readonly HashSet<string> OperandEndKeywords = ["ON", "OFF", "true", "false", "u16", "i16", "u32", "i32", "f32", "f64"];
+
+    private static bool EndsOperand(IToken t) =>
+        t.Type is ModScriptLexer.ID or ModScriptLexer.INT or ModScriptLexer.HEX or ModScriptLexer.FLOAT
+            or ModScriptLexer.DURATION or ModScriptLexer.STRING
+        || t.Text is ")" or "]"
+        || OperandEndKeywords.Contains(t.Text);
+
+    /// <summary>後面要接一個值的 token：運算子、括號、逗號與引導運算式的關鍵字。</summary>
+    private static bool StartsOperand(IToken t) => t.Text is
+        "(" or "[" or "," or "=" or ".." or "+" or "-" or "*" or "/" or "%" or "<<" or ">>" or "&" or "|" or "~"
+        or "==" or "!=" or "<" or "<=" or ">" or ">="
+        or "not" or "and" or "or" or "every" or "timeout";
+
+    private static bool InsideBrackets(List<IToken> tokens)
+    {
+        int depth = 0;
+        for (int i = tokens.Count - 1; i >= 0; i--)
+        {
+            switch (tokens[i].Text)
+            {
+                case "]" or ")": depth++; break;
+                case "(" when depth == 0: return false;
+                case "[" when depth == 0: return true;
+                case "(" or "[": depth--; break;
+            }
+        }
+        return false;
+    }
+
+    // ───────────────────────── 行首 ─────────────────────────
+
+    private static IReadOnlyList<CompletionItem> StatementStart(State state)
+    {
+        var words = new List<string> { "connect", "unit", "option", "let", "wait", "delay", "expect", "fail", "log", "if", "repeat" };
+        if (!state.InFinally) words.AddRange(["while", "loop"]);       // MS1111
+        if (state.InLoop) words.Add("break");
+        words.Add("try");
+        if (state.InCatch && !state.InFinally) words.Add("retry");
+        if (state.AtTopLevel && !state.HasFinally) words.Add("finally");
+        var items = words.Select(w => CompletionCatalog.Keyword(w)).ToList();
+        items.AddRange(new[] { "coil", "hr" }.Select(s => CompletionCatalog.Keyword(s, CompletionKind.AddressSpace)));   // 可寫入的空間
+        return items;
+    }
+}

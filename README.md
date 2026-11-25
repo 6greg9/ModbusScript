@@ -75,6 +75,7 @@ dotnet run --project src/ModScript.Ui
 - 點行號左側設定斷點（或 F9）；F5 執行 / 繼續、F10 單步、F6 暫停、Shift+F5 停止。
 - 封包面板依行號分組，`wait` 的輪詢收合成「×N，最後值」，雙擊跳到該行。
 - 打字時即時靜態檢查（波浪底線 + 「問題」分頁）。
+- 自動完成：打字時依位置列出關鍵字、變數、型別、`catch` 類別、option 值等，附說明；Tab 確認、Esc 關閉，Ctrl+Space 手動叫出。
 - 勾選「模擬裝置」可以在沒有 PLC 時用記憶體內的假裝置試跑。
 - 深色模式：工具列右側切換「跟隨系統 / 淺色 / 深色」，選擇會記在 `%AppData%\ModScript\settings.json`。
 

@@ -399,3 +399,68 @@ finally {
 - MS1108 依原始碼順序判定，`try` 內的 `connect` 也算，所以不需要在檔案開頭另外 `connect`。從未連上就執行 `finally` 時，其中的寫入是 MS3104，另外回報。
 
 影響範圍：文法、AST、AstBuilder、Analyzer、Interpreter、Formatter（多個 `catch` 子句）、執行事件、CLI 輸出、GUI（行狀態、重試次數、輸出面板）、`skills/modscript/references/`（language、diagnostics）、SPEC 第 9、10 節的「不支援」清單。
+
+## 編輯器自動完成
+
+**D-045 GUI 自動完成**
+SPEC 沒有自動完成；依使用者要求加在 GUI 編輯器。目的：打字時依游標位置列出可以接的關鍵字、變數、型別、錯誤類別等，並附上說明，不必翻文件。
+
+使用者已決定：
+
+- 打字時**自動跳出**，也可以用 Ctrl+Space 手動叫出。
+- **只用 Tab 確認**。Enter 照舊換行（清單開著時按 Enter 會先關掉清單再換行），Esc 關閉。清單沒開時 Tab 照舊是縮排。
+- **不做範本**（snippet）：確認後只插入那個字，不展開成整段。
+
+判斷情境：打字打到一半時 script 通常是語法錯的，不能依賴完整 parse。做法是看游標前面的文字：
+
+- 目前這一行：自己掃描游標前的字元（要能處理還沒關的字串、還沒關的 `{`），判斷游標在哪種位置。
+- 前面的行：用 lexer 切 token（`COMMENT` 在 hidden channel，忽略），以大括號追蹤目前所在的區塊，以及是否在 `catch` 區塊、`finally` 區塊內。
+- 註解內、字串的一般文字內、數字中間（`500▌`、`hr[0].3▌`）、`connect` 的位址字串內不跳出。
+
+情境與候選：
+
+| 游標位置 | 例子 | 候選 |
+|---|---|---|
+| 行首 | `wa▌` | 陳述句關鍵字：`connect unit option let wait delay expect fail log if repeat while loop break try retry`、可寫入的位址空間 `coil hr`（`di` `ir` 唯讀，不列）。`break` 只在迴圈內、`retry` 只在 `catch` 內（不在 `finally` 內）、`finally` 只在最外層且檔案中還沒有 `finally` 時列出；`finally` 內不列 `while` `loop`（MS1111） |
+| `} ` 之後 | `} ▌` | 剛關掉的是 `if` / `else if` 區塊時列 `else`；是 `try` 或 `catch` 區塊時列 `catch` |
+| `connect ` 之後 | `connect ▌` | `tcp`、`rtu` |
+| connect 選項 | `connect rtu "COM3" ▌` | rtu：`baud parity stopbits unit timeout`；tcp：`unit timeout`。已寫過的選項不列。`parity` 後面列 `N E O` |
+| `option ` 之後 | `option ▌` | `byteorder addressing write_mode wait_every` |
+| option 的值 | `option byteorder = ▌` | byteorder：`ABCD CDAB BADC DCBA`（說明附位元組順序）；addressing：`zero_based one_based`；write_mode：`auto fc16` |
+| 位址後的 `:` | `hr[104]:▌` | `u16 i16 u32 i32 f32 f64`（附暫存器數）；只在 `hr`、`ir` 後面 |
+| `catch` 類別 | `} catch ▌`、`} catch comm, ▌` | `fail check modbus comm script internal`，附代碼範圍與說明；同一個 `try` 已用過的類別不列 |
+| `wait` 條件之後 | `wait di[0] == ON ▌` | 還沒寫過的 `every`、`timeout`、`else` |
+| `while` 條件之後 | `while hr[0] < 3 ▌` | `timeout` |
+| `expect` 條件之後 | `expect hr[0] == 1 ▌` | `else` |
+| `else ` 之後（wait / expect） | `… else ▌` | `fail` |
+| `repeat n ` 之後 | `repeat 3 ▌` | `as` |
+| 運算式 | `let a = ▌`、`if ▌`、`hr[0] = ▌`、字串插值 `"{▌` | 看得到的變數、`coil di hr ir`、`ON OFF true false`、`not`；運算元後面列 `and or`（方括號內、`every` / `timeout` 的時間與 `repeat` 次數後面不列） |
+| `catch` 區塊內的運算式 | `log "{err▌` | 再加上 `error_kind error_code error_message error_line` |
+
+變數：往回掃游標前面的 `let 名稱` 與 `repeat … as 名稱`，配合大括號判斷區塊範圍（D-008），已離開區塊的變數不列。同名只列一次。
+
+跳出與篩選：
+
+- 在有候選的位置打出名稱的第一個字元、打 `:`（位址後）、或在 `connect`、`option`、`catch`、`,`（catch 類別）、`=`（option）後面打空白時自動跳出。名稱字元只在單字開頭跳出：單字打到一半按過 Esc，繼續打不會再跳出（要的話按 Ctrl+Space）。
+- 清單開著時打了非名稱字元（空白、運算子…）就關閉，不會插入候選。
+- 一邊打字一邊篩選；比對不分大小寫，插入時用正確的大小寫（`on` → `ON`）。前綴相符的排在前面，其次是包含。沒有任何相符時清單自動關閉。
+- 只剩一個候選而且已經完全打完時不跳出（例如打完 `loop`）。
+- 執行中編輯器唯讀，不跳出。
+
+說明欄：清單旁顯示選中項目的說明。內容寫在 Language 專案的補全模組裡（不在執行時讀 md 檔），文字與 `language.md`、`diagnostics.md` 一致；例如 `comm` 顯示「MS3102–MS3104：沒回應、斷線、連不上、尚未連線」，`CDAB` 顯示「word swap，低字在前（很多 PLC）」。
+
+架構：
+
+- `ModScript.Language/Completion/`：純邏輯，輸入「原始碼 + 游標位置」，輸出「要取代的文字範圍 + 候選（文字、種類、說明）」。不依賴 WPF 與 ANTLR 以外的套件，之後的 Language Server（SPEC 第 10 節）可以沿用。
+- `ModScript.Ui`：`ScriptEditor` 監聽 `TextArea.TextEntering` / `TextEntered` / caret 移動，把候選放進 AvalonEdit 的 `CompletionWindow`（子類別 `ScriptCompletionWindow`，在 `Editor/CompletionSupport.cs`）。篩選與排序由 `ScriptCompletion` 負責，關掉 AvalonEdit 自己的篩選，兩邊的規則才會一致。種類用靠右的灰色文字標籤區分（關鍵字、變數、位址、型別、錯誤類別、選項、常數）。
+- Enter：`ScriptCompletionWindow.OnKeyDown` 收到 Enter 時關掉清單、不標成 Handled，編輯器照常換行（含自動縮排）。
+- 深色模式：不新增色彩 key。視窗背景與框線用 `PanelBack` / `PanelBorder`，項目用 `Theme.xaml` 的 `PlainItem`（選取色 `ListSelected`），都以 resource reference 設定（D-040）。沒有套用 `PlainList`：它設定的 `VirtualizationMode` 在清單量測後不能再改，主題資源較晚生效時會丟例外（測試抓到）。說明以 ToolTip 顯示，沿用主題的 ToolTip 樣式。
+
+測試：
+
+- Language：表格式測試，每一列是「含游標標記的原始碼 → 預期的候選」，涵蓋上表每種情境、區塊範圍、語法錯誤中的檔案、不該跳出的位置。
+- 一致性：文法的每個關鍵字都必須出現在某個情境的候選中；每個錯誤類別、option key / 值都必須有說明。避免之後改了語言卻忘了補全。
+- GUI（STA）：打字會開出清單、Tab 插入、Enter 換行並關閉清單、執行中不跳出、深色模式下清單的背景色來自主題。
+- 檔案：`tests/ModScript.Language.Tests/CompletionTests.cs`、`tests/ModScript.Ui.Tests/CompletionUiTests.cs`。
+
+不做：範本、行內灰字建議、依使用頻率排序、hover 說明、函式簽章提示。

@@ -1,0 +1,22 @@
+// 迴圈：repeat / while / loop / break
+connect rtu "COM3" baud 19200 parity E stopbits 1 unit 2 timeout 500ms
+
+repeat 3 as i {
+    hr[100 + i] = (i + 1) * 10
+}
+
+let n = 0
+while hr[200] < 3 timeout 5s {
+    hr[200] = hr[200] + 1
+    let n = n + 1
+}
+log "while 跑了 {n} 次"
+
+loop {
+    hr[300] = hr[300] + 2
+    if hr[300] >= 6 {
+        break
+    }
+    delay 10ms
+}
+log "hr[100..102] = {hr[100..102]}, hr[300] = {hr[300]}"

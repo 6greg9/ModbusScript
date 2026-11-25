@@ -1,0 +1,459 @@
+using ModScript.Language.Ast;
+
+namespace ModScript.Language;
+
+/// <summary>靜態檢查（SPEC 第 7 節）。依原始碼順序走訪 AST。</summary>
+public sealed class Analyzer
+{
+    public const int MaxReadBits = 2000;
+    public const int MaxReadRegisters = 125;
+    public const int MaxWriteCoils = 1968;
+    public const int MaxWriteRegisters = 123;
+
+    private static readonly Dictionary<string, string[]> OptionValues = new()
+    {
+        ["byteorder"] = ["ABCD", "CDAB", "BADC", "DCBA"],
+        ["addressing"] = ["zero_based", "one_based"],
+        ["write_mode"] = ["auto", "fc16"],
+    };
+
+    private sealed class VarInfo
+    {
+        public required string Name;
+        public required SourceSpan DeclSpan;
+        public bool Used;
+        public StaticType Type;
+    }
+
+    private readonly List<Diagnostic> _diags = new();
+    private readonly List<Dictionary<string, VarInfo>> _scopes = new();
+    private bool _connected;
+    private bool _oneBased;
+    private int _loopDepth;
+    private bool _inFinally;
+
+    public static IReadOnlyList<Diagnostic> Analyze(ScriptNode script)
+    {
+        var a = new Analyzer();
+        a.Run(script);
+        return a._diags.OrderBy(d => d.Span.StartLine).ThenBy(d => d.Span.StartCol).ToList();
+    }
+
+    private void Run(ScriptNode script)
+    {
+        PushScope();
+        foreach (var s in script.Body) CheckStmt(s);
+        if (script.Finally is { } f)
+        {
+            _inFinally = true;
+            BlockScoped(f.Body);
+            _inFinally = false;
+        }
+        PopScope();
+    }
+
+    // ───────────── helpers ─────────────
+
+    private void Error(string code, string msg, SourceSpan span) => _diags.Add(new Diagnostic(Severity.Error, code, msg, span));
+    private void Warn(string code, string msg, SourceSpan span) => _diags.Add(new Diagnostic(Severity.Warning, code, msg, span));
+
+    private void PushScope() => _scopes.Add(new Dictionary<string, VarInfo>());
+
+    private void PopScope()
+    {
+        var scope = _scopes[^1];
+        _scopes.RemoveAt(_scopes.Count - 1);
+        foreach (var v in scope.Values.Where(v => !v.Used))
+            Warn(DiagnosticCodes.UnusedVariable, $"變數 '{v.Name}' 宣告了但沒有使用", v.DeclSpan);
+    }
+
+    private VarInfo? Lookup(string name)
+    {
+        for (int i = _scopes.Count - 1; i >= 0; i--)
+            if (_scopes[i].TryGetValue(name, out var v)) return v;
+        return null;
+    }
+
+    private void Declare(string name, SourceSpan span, StaticType type)
+    {
+        if (Lookup(name) is { } existing)
+        {
+            if (existing.Type != type) existing.Type = StaticType.Unknown;
+            return;
+        }
+        _scopes[^1][name] = new VarInfo { Name = name, DeclSpan = span, Type = type };
+    }
+
+    private void BlockScoped(Block b, Action? declareInScope = null)
+    {
+        PushScope();
+        declareInScope?.Invoke();
+        foreach (var s in b.Statements) CheckStmt(s);
+        PopScope();
+    }
+
+    private void RequireDuration(Expr e, string what)
+    {
+        var t = TypeOf(e);
+        if (t != StaticType.Unknown && t != StaticType.Duration)
+            Error(DiagnosticCodes.NotDuration, $"{what} 必須是時間（例如 500ms、5s），這裡是 {Describe(t)}", e.Span);
+    }
+
+    private static string Describe(StaticType t) => t switch
+    {
+        StaticType.Int => "整數", StaticType.Float => "浮點數", StaticType.Bool => "布林",
+        StaticType.String => "字串", StaticType.Array => "陣列", StaticType.Duration => "時間", _ => "未知型別",
+    };
+
+    // ───────────── statements ─────────────
+
+    private void CheckStmt(Stmt s)
+    {
+        switch (s)
+        {
+            case ConnectStmt c: Connect(c); break;
+            case UnitStmt u: CheckExpr(u.Value); break;
+            case OptionStmt o: Option(o); break;
+            case WriteStmt w:
+                CheckExpr(w.Value);
+                CheckRegRef(w.Target, isWrite: true);
+                break;
+            case LetStmt l:
+                CheckExpr(l.Value);
+                Declare(l.Name, l.NameSpan, TypeOf(l.Value));
+                break;
+            case WaitStmt w:
+                CheckExpr(w.Condition);
+                if (w.Every is { } ev) { CheckExpr(ev); RequireDuration(ev, "every"); }
+                if (w.Timeout is { } to) { CheckExpr(to); RequireDuration(to, "timeout"); }
+                if (w.ElseFail is { } wf) CheckStmt(wf);
+                if (_inFinally && w.Timeout is null)
+                    Error(DiagnosticCodes.InvalidInFinally, "finally 內的 wait 必須指定 timeout", w.Span);
+                break;
+            case DelayStmt d:
+                CheckExpr(d.Duration);
+                RequireDuration(d.Duration, "delay");
+                break;
+            case ExpectStmt e:
+                CheckExpr(e.Condition);
+                if (e.ElseFail is { } ef) CheckStmt(ef);
+                break;
+            case FailStmt f:
+                if (f.Message is { } m) CheckExpr(m);
+                break;
+            case LogStmt l: CheckExpr(l.Message); break;
+            case IfStmt i:
+                foreach (var b in i.Branches)
+                {
+                    CheckExpr(b.Condition);
+                    BlockScoped(b.Body);
+                }
+                if (i.Else is { } eb) BlockScoped(eb);
+                break;
+            case RepeatStmt r:
+                CheckExpr(r.Count);
+                CheckLoopBlocking(r.Body, null, r.Span, "repeat");
+                _loopDepth++;
+                PushScope();
+                if (r.IndexName is { } idx) Declare(idx, r.IndexSpan!.Value, StaticType.Int);
+                BlockScoped(r.Body);
+                PopScope();
+                _loopDepth--;
+                break;
+            case WhileStmt w:
+                CheckExpr(w.Condition);
+                if (w.Timeout is { } wt) { CheckExpr(wt); RequireDuration(wt, "timeout"); }
+                if (_inFinally)
+                    Error(DiagnosticCodes.InvalidInFinally, "finally 內不可使用 while", w.Span);
+                if (ConstEval.EvaluateTruthiness(w.Condition) == true)
+                    Warn(DiagnosticCodes.WhileTrue, "while 條件永遠成立，建議改用 loop { }", w.Condition.Span);
+                CheckLoopBlocking(w.Body, w.Condition, w.Span, "while");
+                _loopDepth++;
+                BlockScoped(w.Body);
+                _loopDepth--;
+                break;
+            case LoopStmt l:
+                if (_inFinally)
+                    Error(DiagnosticCodes.InvalidInFinally, "finally 內不可使用 loop", l.Span);
+                CheckLoopBlocking(l.Body, null, l.Span, "loop");
+                _loopDepth++;
+                BlockScoped(l.Body);
+                _loopDepth--;
+                break;
+            case BreakStmt b:
+                if (_loopDepth == 0)
+                    Error(DiagnosticCodes.BreakOutsideLoop, "break 必須在 repeat / while / loop 內", b.Span);
+                break;
+        }
+    }
+
+    private void Connect(ConnectStmt c)
+    {
+        CheckExpr(c.Target);
+        var allowed = c.Transport == TransportKind.Tcp
+            ? new[] { "unit", "timeout" }
+            : new[] { "unit", "timeout", "baud", "parity", "stopbits" };
+        var seen = new HashSet<string>();
+        foreach (var o in c.Options)
+        {
+            if (!allowed.Contains(o.Key))
+            {
+                Error(DiagnosticCodes.InvalidConnectOption,
+                    $"connect {(c.Transport == TransportKind.Tcp ? "tcp" : "rtu")} 不支援選項 '{o.Key}'（可用：{string.Join(", ", allowed)}）", o.KeySpan);
+                continue;
+            }
+            if (!seen.Add(o.Key))
+                Error(DiagnosticCodes.InvalidConnectOption, $"選項 '{o.Key}' 重複", o.KeySpan);
+
+            var value = o.Literal is null ? null : ConstEval.Evaluate(o.Literal);
+            switch (o.Key)
+            {
+                case "unit":
+                    if (value is not long u || u is < 1 or > 247)
+                        Error(DiagnosticCodes.InvalidConnectOption, "unit 必須是 1–247 的整數", o.Span);
+                    break;
+                case "timeout":
+                    if (value is not TimeSpan)
+                        Error(DiagnosticCodes.NotDuration, "timeout 必須是時間（例如 1s）", o.Span);
+                    break;
+                case "baud":
+                    if (value is not long b || b <= 0)
+                        Error(DiagnosticCodes.InvalidConnectOption, "baud 必須是正整數", o.Span);
+                    break;
+                case "parity":
+                    if (o.Name is not ("N" or "E" or "O"))
+                        Error(DiagnosticCodes.InvalidConnectOption, "parity 必須是 N、E 或 O", o.Span);
+                    break;
+                case "stopbits":
+                    if (value is not (1L or 2L))
+                        Error(DiagnosticCodes.InvalidConnectOption, "stopbits 必須是 1 或 2", o.Span);
+                    break;
+            }
+        }
+        if (c.Transport == TransportKind.Tcp && c.Target.PlainText is { } t && !TryParseTcpTarget(t, out _, out _))
+            Error(DiagnosticCodes.InvalidConnectOption, $"無效的 TCP 位址 \"{t}\"（格式 host 或 host:port）", c.Target.Span);
+        if (c.Transport == TransportKind.Rtu && c.Target.PlainText is "")
+            Error(DiagnosticCodes.InvalidConnectOption, "RTU 必須指定序列埠名稱（例如 \"COM3\"）", c.Target.Span);
+        _connected = true;
+    }
+
+    /// <summary>解析 "host" 或 "host:port"（預設 502）。</summary>
+    public static bool TryParseTcpTarget(string text, out string host, out int port)
+    {
+        host = text;
+        port = 502;
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        var idx = text.LastIndexOf(':');
+        if (idx >= 0 && text.IndexOf(':') == idx)
+        {
+            host = text[..idx];
+            if (!int.TryParse(text[(idx + 1)..], out port) || port is < 1 or > 65535) return false;
+        }
+        return host.Length > 0;
+    }
+
+    private void Option(OptionStmt o)
+    {
+        if (o.Key == "wait_every")
+        {
+            if (o.Literal is null || ConstEval.Evaluate(o.Literal) is not TimeSpan)
+                Error(DiagnosticCodes.InvalidOption, "option wait_every 的值必須是時間（例如 100ms）", o.ValueSpan);
+            return;
+        }
+        if (!OptionValues.TryGetValue(o.Key, out var values))
+        {
+            Error(DiagnosticCodes.InvalidOption,
+                $"未知的 option '{o.Key}'（可用：byteorder, addressing, write_mode, wait_every）", o.KeySpan);
+            return;
+        }
+        if (o.Name is null || !values.Contains(o.Name))
+        {
+            Error(DiagnosticCodes.InvalidOption,
+                $"option {o.Key} 的值無效（可用：{string.Join(", ", values)}）", o.ValueSpan);
+            return;
+        }
+        if (o.Key == "addressing") _oneBased = o.Name == "one_based";
+    }
+
+    // ───────────── expressions ─────────────
+
+    private void CheckExpr(Expr e)
+    {
+        switch (e)
+        {
+            case RegRef r: CheckRegRef(r, isWrite: false); break;
+            case ArrayExpr a: foreach (var i in a.Items) CheckExpr(i); break;
+            case VarExpr v:
+                if (Lookup(v.Name) is { } info) info.Used = true;
+                else Error(DiagnosticCodes.UndeclaredVariable, $"變數 '{v.Name}' 尚未宣告（用 let 宣告）", v.Span);
+                break;
+            case UnaryExpr u: CheckExpr(u.Operand); break;
+            case BinaryExpr b: CheckExpr(b.Left); CheckExpr(b.Right); break;
+            case StringLiteral s:
+                foreach (var p in s.Parts.OfType<ExprPart>()) CheckExpr(p.Expr);
+                break;
+        }
+    }
+
+    private void CheckRegRef(RegRef r, bool isWrite)
+    {
+        CheckExpr(r.Index);
+        if (r.RangeEnd is { } re) CheckExpr(re);
+
+        var kw = r.Space.Keyword();
+        if (!_connected)
+            Error(DiagnosticCodes.ModbusBeforeConnect, $"{kw}[...] 的 Modbus {(isWrite ? "寫入" : "讀取")}出現在第一個 connect 之前", r.Span);
+        if (isWrite && r.Space.IsReadOnly())
+            Error(DiagnosticCodes.WriteToReadOnly, $"{kw} 是唯讀空間，不能寫入", r.Span);
+
+        if (r.Space.IsBitSpace())
+        {
+            if (r.Bit is not null)
+                Error(DiagnosticCodes.ModifierOnBitSpace, $"{kw} 不能使用 .bit（只能用在 hr、ir）", r.BitSpan ?? r.Span);
+            if (r.Type is not null)
+                Error(DiagnosticCodes.ModifierOnBitSpace, $"{kw} 不能使用 :type（只能用在 hr、ir）", r.Span);
+        }
+        else if (r.Bit is not null)
+        {
+            if (r.Bit is < 0 or > 15)
+                Error(DiagnosticCodes.BitIndexOutOfRange, $"bit 索引 {r.Bit} 不在 0–15", r.BitSpan ?? r.Span);
+            if (r.IsRange)
+                Error(DiagnosticCodes.InvalidModifierCombination, ".bit 不能和範圍 [a..b] 一起使用", r.BitSpan ?? r.Span);
+            if (r.Type is not null)
+                Error(DiagnosticCodes.InvalidModifierCombination, ".bit 不能和 :type 一起使用", r.BitSpan ?? r.Span);
+        }
+
+        // 常數位址檢查
+        var a = ConstEval.EvaluateInt(r.Index);
+        var b = r.RangeEnd is null ? a : ConstEval.EvaluateInt(r.RangeEnd);
+        long min = _oneBased ? 1 : 0, max = _oneBased ? 65536 : 65535;
+        bool bad = false;
+        if (a is { } av && (av < min || av > max))
+        {
+            Error(DiagnosticCodes.InvalidRange, $"位址 {av} 超出範圍 {min}–{max}", r.Index.Span);
+            bad = true;
+        }
+        if (r.RangeEnd is not null && b is { } bv && (bv < min || bv > max))
+        {
+            Error(DiagnosticCodes.InvalidRange, $"位址 {bv} 超出範圍 {min}–{max}", r.RangeEnd.Span);
+            bad = true;
+        }
+        if (bad || a is null || b is null) return;
+
+        if (r.IsRange && a > b)
+        {
+            Error(DiagnosticCodes.InvalidRange, $"範圍 [{a}..{b}] 的起點大於終點", r.Span);
+            return;
+        }
+        long count = r.IsRange ? b.Value - a.Value + 1 : (r.Space.IsBitSpace() || r.Bit is not null ? 1 : r.EffectiveType.RegisterCount());
+        if (!r.IsRange && a.Value + count - 1 > max)
+            Error(DiagnosticCodes.InvalidRange, $"{r.EffectiveType.Keyword()} 需要 {count} 個暫存器，超出位址上限", r.Span);
+
+        int limit = (r.Space.IsBitSpace(), isWrite) switch
+        {
+            (true, false) => MaxReadBits,
+            (true, true) => MaxWriteCoils,
+            (false, false) => MaxReadRegisters,
+            (false, true) => MaxWriteRegisters,
+        };
+        if (count > limit)
+            Error(DiagnosticCodes.InvalidRange,
+                $"一次{(isWrite ? "寫入" : "讀取")} {count} 個{(r.Space.IsBitSpace() ? "點" : "暫存器")}，超過協定上限 {limit}", r.Span);
+
+        if (r.IsRange && !r.Space.IsBitSpace() && count % r.EffectiveType.RegisterCount() != 0)
+            Error(DiagnosticCodes.RangeNotMultipleOfType,
+                $"範圍長度 {count} 不是 {r.EffectiveType.Keyword()}（{r.EffectiveType.RegisterCount()} 個暫存器）的整數倍", r.Span);
+    }
+
+    // ───────────── MS2002 ─────────────
+
+    private void CheckLoopBlocking(Block body, Expr? condition, SourceSpan loopSpan, string kind)
+    {
+        if (condition is not null && ContainsRead(condition)) return;
+        if (body.Statements.Any(IsBlocking)) return;
+        Error(DiagnosticCodes.LoopWithoutBlocking,
+            $"{kind} 迴圈內沒有任何會阻塞的陳述句（delay、wait 或 Modbus 讀寫），會造成忙碌迴圈", loopSpan);
+    }
+
+    private static bool IsBlocking(Stmt s) => s switch
+    {
+        DelayStmt or WaitStmt or WriteStmt or ConnectStmt => true,
+        UnitStmt u => ContainsRead(u.Value),
+        LetStmt l => ContainsRead(l.Value),
+        ExpectStmt e => ContainsRead(e.Condition),
+        LogStmt l => ContainsRead(l.Message),
+        FailStmt f => f.Message is { } m && ContainsRead(m),
+        IfStmt i => i.Branches.Any(b => ContainsRead(b.Condition) || b.Body.Statements.Any(IsBlocking))
+                    || (i.Else?.Statements.Any(IsBlocking) ?? false),
+        RepeatStmt r => ContainsRead(r.Count) || r.Body.Statements.Any(IsBlocking),
+        WhileStmt w => ContainsRead(w.Condition) || w.Body.Statements.Any(IsBlocking),
+        LoopStmt l => l.Body.Statements.Any(IsBlocking),
+        _ => false,
+    };
+
+    private static bool ContainsRead(Expr e) => e switch
+    {
+        RegRef => true,
+        ArrayExpr a => a.Items.Any(ContainsRead),
+        UnaryExpr u => ContainsRead(u.Operand),
+        BinaryExpr b => ContainsRead(b.Left) || ContainsRead(b.Right),
+        StringLiteral s => s.Parts.OfType<ExprPart>().Any(p => ContainsRead(p.Expr)),
+        _ => false,
+    };
+
+    // ───────────── 型別推論 ─────────────
+
+    private StaticType TypeOf(Expr e)
+    {
+        switch (e)
+        {
+            case IntLiteral: return StaticType.Int;
+            case FloatLiteral: return StaticType.Float;
+            case BoolLiteral: return StaticType.Bool;
+            case DurationLiteral: return StaticType.Duration;
+            case StringLiteral: return StaticType.String;
+            case ArrayExpr: return StaticType.Array;
+            case VarExpr v: return Lookup(v.Name)?.Type ?? StaticType.Unknown;
+            case RegRef r:
+                if (r.IsRange) return StaticType.Array;
+                if (r.Space.IsBitSpace()) return StaticType.Bool;
+                if (r.Bit is not null) return StaticType.Int;
+                return r.EffectiveType.IsFloat() ? StaticType.Float : StaticType.Int;
+            case UnaryExpr u:
+                if (u.Op == UnaryOp.Not) return StaticType.Bool;
+                var ot = TypeOf(u.Operand);
+                return u.Op == UnaryOp.BitNot ? (ot == StaticType.Int ? StaticType.Int : StaticType.Unknown) : ot;
+            case BinaryExpr b:
+                if (b.Op.IsComparison() || b.Op is BinaryOp.And or BinaryOp.Or) return StaticType.Bool;
+                var lt = TypeOf(b.Left);
+                var rt = TypeOf(b.Right);
+                if (lt == StaticType.Unknown || rt == StaticType.Unknown) return StaticType.Unknown;
+                if (b.Op is BinaryOp.Shl or BinaryOp.Shr or BinaryOp.BitAnd or BinaryOp.BitOr)
+                    return lt == StaticType.Int && rt == StaticType.Int ? StaticType.Int : StaticType.Unknown;
+                if (lt == StaticType.Duration || rt == StaticType.Duration)
+                {
+                    if (b.Op is BinaryOp.Add or BinaryOp.Sub && lt == rt) return StaticType.Duration;
+                    if (b.Op is BinaryOp.Mul or BinaryOp.Div && rt is StaticType.Int or StaticType.Float) return StaticType.Duration;
+                    if (b.Op is BinaryOp.Mul && lt is StaticType.Int or StaticType.Float) return StaticType.Duration;
+                    return StaticType.Unknown;
+                }
+                if (lt == StaticType.Int && rt == StaticType.Int) return StaticType.Int;
+                if (lt is StaticType.Int or StaticType.Float && rt is StaticType.Int or StaticType.Float) return StaticType.Float;
+                return StaticType.Unknown;
+        }
+        return StaticType.Unknown;
+    }
+}
+
+/// <summary>Parse + Analyze 的組合入口。</summary>
+public static class ScriptCompiler
+{
+    public static ParseResult Compile(string source)
+    {
+        var parsed = ScriptParser.Parse(source);
+        if (parsed.Script is null) return parsed;
+        var diags = parsed.Diagnostics.Concat(Analyzer.Analyze(parsed.Script))
+            .OrderBy(d => d.Span.StartLine).ThenBy(d => d.Span.StartCol).ToList();
+        return new ParseResult(parsed.Script, diags);
+    }
+}

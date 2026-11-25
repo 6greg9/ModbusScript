@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<SyntaxDefinition name="ModScript" extensions=".mbs" xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
+  <Color name="Comment" foreground="#6A8759" fontStyle="italic" />
+  <Color name="String" foreground="#A3501A" />
+  <Color name="Interpolation" foreground="#7A3E9D" fontWeight="bold" />
+  <Color name="Keyword" foreground="#1D4ED8" fontWeight="bold" />
+  <Color name="Space" foreground="#7C3AED" fontWeight="bold" />
+  <Color name="Type" foreground="#0E7490" />
+  <Color name="Constant" foreground="#B45309" fontWeight="bold" />
+  <Color name="Number" foreground="#047857" />
+
+  <RuleSet>
+    <Span color="Comment" begin="//" />
+    <Span color="Comment" begin="\#" />
+
+    <Span color="String" multiline="false">
+      <Begin>"</Begin>
+      <End>"</End>
+      <RuleSet>
+        <Span begin="\\" end="." />
+        <Rule color="Interpolation">\{\{|\}\}</Rule>
+        <Span color="Interpolation" begin="\{" end="\}" />
+      </RuleSet>
+    </Span>
+
+    <Keywords color="Keyword">
+      <Word>connect</Word><Word>tcp</Word><Word>rtu</Word><Word>unit</Word><Word>timeout</Word>
+      <Word>option</Word><Word>let</Word><Word>wait</Word><Word>every</Word><Word>else</Word>
+      <Word>fail</Word><Word>delay</Word><Word>expect</Word><Word>log</Word><Word>if</Word>
+      <Word>repeat</Word><Word>as</Word><Word>while</Word><Word>loop</Word><Word>break</Word>
+      <Word>finally</Word><Word>not</Word><Word>and</Word><Word>or</Word>
+    </Keywords>
+
+    <Keywords color="Space">
+      <Word>coil</Word><Word>di</Word><Word>hr</Word><Word>ir</Word>
+    </Keywords>
+
+    <Keywords color="Type">
+      <Word>u16</Word><Word>i16</Word><Word>u32</Word><Word>i32</Word><Word>f32</Word><Word>f64</Word>
+    </Keywords>
+
+    <Keywords color="Constant">
+      <Word>ON</Word><Word>OFF</Word><Word>true</Word><Word>false</Word>
+    </Keywords>
+
+    <Rule color="Number">\b0x[0-9a-fA-F]+\b|\b[0-9]+(ms|s|m|h)\b|\b[0-9]+(\.[0-9]+)?\b</Rule>
+  </RuleSet>
+</SyntaxDefinition>

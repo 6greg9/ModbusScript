@@ -1,0 +1,22 @@
+// 多暫存器型別、byteorder、bit 操作與 one_based 位址
+connect tcp "127.0.0.1"
+option byteorder = CDAB
+
+hr[0]:f32 = -273.15                 // 2 個暫存器
+hr[2]:i32 = -100000
+hr[4]:f64 = 2.5                     // 4 個暫存器
+hr[10..13]:f32 = [1.5, 2.25]        // 2 個 f32
+
+log "f32 = {hr[0]:f32}, i32 = {hr[2]:i32}, f64 = {hr[4]:f64}"
+log "raw = {hr[0..1]}  pair = {hr[10..13]:f32}"
+
+hr[50].0 = ON                       // read-modify-write：FC03 + FC06
+hr[50].4 = 1
+log "hr[50] = {hr[50]} (bit4 = {hr[50].4})"
+
+option write_mode = fc16
+hr[60] = 7                          // 單一暫存器也用 FC16
+
+option addressing = one_based
+hr[1]:i16 = -1                      // 協定位址 0
+log "one_based hr[1]:i16 = {hr[1]:i16}"

@@ -1,0 +1,206 @@
+using System.Text.RegularExpressions;
+using ModScript.Cli;
+using ModScript.Runtime;
+using ModScript.Runtime.Transport;
+
+namespace ModScript.Runtime.Tests;
+
+public class CliTests : IDisposable
+{
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "modscript-tests-" + Guid.NewGuid().ToString("N"));
+
+    public CliTests() => Directory.CreateDirectory(_dir);
+    public void Dispose() { try { Directory.Delete(_dir, true); } catch { } }
+
+    private string WriteScript(string src, string name = "t.mbs")
+    {
+        var p = Path.Combine(_dir, name);
+        File.WriteAllText(p, src);
+        return p;
+    }
+
+    private static async Task<(int code, string stdout, string stderr)> Cli(string[] args, FakeTransport? fake = null, Action<ExecutionControl>? onStart = null)
+    {
+        var o = new StringWriter();
+        var e = new StringWriter();
+        fake ??= new FakeTransport();
+        var app = new CliApp(o, e)
+        {
+            TransportFactory = new DelegateTransportFactory(_ => fake),
+            OnRunStarted = onStart,
+        };
+        var code = await app.RunAsync(args).WaitAsync(TimeSpan.FromSeconds(30));
+        return (code, o.ToString().Replace("\r\n", "\n"), e.ToString().Replace("\r\n", "\n"));
+    }
+
+    internal static string Normalize(string trace) =>
+        Regex.Replace(Regex.Replace(trace, @"\[\s*\d+\.\d{3}s\]", "[t]"), @"\(\d+ ms\)", "(n ms)");
+
+    [Fact]
+    public async Task Trace_Format_MatchesSpec()
+    {
+        var p = WriteScript("connect tcp \"127.0.0.1\"\n\nhr[100] = 1234\n");
+        var (code, stdout, _) = await Cli(["run", p, "--trace"]);
+        Assert.Equal(0, code);
+        var lines = stdout.Split('\n');
+        Assert.Matches(@"^\[  0\.\d{3}s\] L1   connect tcp ""127\.0\.0\.1""$", lines[0]);
+        Assert.Matches(@"^\[  0\.\d{3}s\] L3   hr\[100\] = 1234$", lines[1]);
+        Assert.Equal("            TX 00 01 00 00 00 06 01 06 00 64 04 D2", lines[2]);
+        Assert.Matches(@"^            RX 00 01 00 00 00 06 01 06 00 64 04 D2  \(\d+ ms\)$", lines[3]);
+    }
+
+    [Fact]
+    public async Task Run_WithoutTrace_PrintsOnlyLogs()
+    {
+        var p = WriteScript("connect tcp \"h\"\nhr[0] = 5\nlog \"v = {hr[0]}\"");
+        var (code, stdout, stderr) = await Cli(["run", p]);
+        Assert.Equal((0, "v = 5\n"), (code, stdout));
+        Assert.Contains("完成", stderr);
+    }
+
+    [Fact]
+    public async Task Exit1_OnFailure_WithLocation()
+    {
+        var p = WriteScript("connect tcp \"h\"\nexpect di[5] == ON else fail \"門沒關\"");
+        var (code, _, stderr) = await Cli(["run", p]);
+        Assert.Equal(1, code);
+        Assert.Contains("(2,1): error MS3002: 門沒關", stderr);
+        Assert.Contains("    expect di[5] == ON", stderr);
+    }
+
+    [Fact]
+    public async Task Exit2_OnStop_RunsFinally()
+    {
+        var fake = new FakeTransport();
+        var p = WriteScript("connect tcp \"h\"\ncoil[0] = ON\nloop {\n  delay 1s\n}\nfinally {\n  coil[0] = OFF\n}");
+        var (code, _, stderr) = await Cli(["run", p], fake, c => _ = Task.Run(async () =>
+        {
+            await TestHelpers.WaitUntil(() => fake.Coils[0]);
+            c.Stop();
+        }));
+        Assert.Equal(2, code);
+        Assert.False(fake.Coils[0]);
+        Assert.Contains("已停止", stderr);
+    }
+
+    [Fact]
+    public async Task Exit3_OnCheckErrors_RunDoesNotExecute()
+    {
+        var fake = new FakeTransport();
+        var p = WriteScript("connect tcp \"h\"\nir[0] = 1");
+        var (code, _, stderr) = await Cli(["run", p], fake);
+        Assert.Equal(3, code);
+        Assert.Contains("error MS1102", stderr);
+        Assert.Equal(0, fake.ConnectCount);
+        var (code2, _, _) = await Cli(["check", p]);
+        Assert.Equal(3, code2);
+    }
+
+    [Fact]
+    public async Task Check_Ok_And_Warnings()
+    {
+        var (code, stdout, _) = await Cli(["check", WriteScript("log \"hi\"")]);
+        Assert.Equal((0, "檢查通過\n"), (code, stdout));
+        var (code2, stdout2, stderr2) = await Cli(["check", WriteScript("let unused = 1")]);
+        Assert.Equal(0, code2);
+        Assert.Contains("1 個警告", stdout2);
+        Assert.Contains("warning MS2003", stderr2);
+    }
+
+    [Fact]
+    public async Task Syntax_Error_ShowsCaret()
+    {
+        var (code, _, stderr) = await Cli(["check", WriteScript("let a = 1\n  wiat hr[0] == 1\n")]);
+        Assert.Equal(3, code);
+        Assert.Contains("(2,3): error MS1001", stderr);
+        Assert.Contains("\n      ^^^^\n", stderr);
+    }
+
+    [Theory]
+    [InlineData]
+    [InlineData("frobnicate", "x.mbs")]
+    [InlineData("run")]
+    [InlineData("run", "a.mbs", "--nope")]
+    [InlineData("check", "a.mbs", "--trace")]
+    public async Task Exit4_OnUsageErrors(params string[] args)
+    {
+        var (code, _, _) = await Cli(args);
+        Assert.Equal(4, code);
+    }
+
+    [Fact]
+    public async Task Exit4_OnMissingFile()
+    {
+        var (code, _, stderr) = await Cli(["run", Path.Combine(_dir, "nope.mbs")]);
+        Assert.Equal(4, code);
+        Assert.Contains("無法讀取", stderr);
+    }
+
+    [Fact]
+    public async Task Finally_Failure_IsReportedSeparately()
+    {
+        var fake = new FakeTransport();
+        fake.InjectException(ModbusFunctionCodes.WriteSingleCoil, 0, 2);
+        var (code, _, stderr) = await Cli(["run", WriteScript("connect tcp \"h\"\nlog \"x\"\nfinally {\n  coil[0] = OFF\n}")], fake);
+        Assert.Equal(0, code);
+        Assert.Contains("finally 失敗：", stderr);
+        Assert.Contains("(4,3): error MS3101", stderr);
+    }
+
+    [Fact]
+    public async Task Run_AgainstRealTcpSlave_WithNModbus()
+    {
+        await using var slave = new TcpSlave();
+        slave.Store.InputRegisters.WritePoints(3, [4321]);
+        var p = WriteScript($$"""
+            connect tcp "127.0.0.1:{{slave.Port}}" timeout 1s
+            hr[7] = 99
+            log "ir[3] = {ir[3]}, hr[7] = {hr[7]}"
+            """);
+        var o = new StringWriter();
+        var e = new StringWriter();
+        var code = await new CliApp(o, e).RunAsync(["run", p, "--trace"]).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(code == 0, e.ToString());
+        var trace = Normalize(o.ToString().Replace("\r\n", "\n"));
+        Assert.Contains("[t] L2   hr[7] = 99\n            TX 00 01 00 00 00 06 01 06 00 07 00 63\n            RX 00 01 00 00 00 06 01 06 00 07 00 63  (n ms)\n", trace);
+        Assert.Contains("LOG ir[3] = 4321, hr[7] = 99", trace);
+        Assert.Equal(99, slave.Store.HoldingRegisters.ReadPoints(7, 1)[0]);
+    }
+
+    [Fact]
+    public void StripComment_IgnoresMarkersInStrings()
+    {
+        Assert.Equal("log \"a // b # c\" ", TracePrinter.StripComment("log \"a // b # c\" // real"));
+        Assert.Equal("hr[0] = 1 ", TracePrinter.StripComment("hr[0] = 1 # x"));
+        Assert.Equal("log \"q\\\"//\"", TracePrinter.StripComment("log \"q\\\"//\""));
+    }
+
+    // ───────────── examples golden test ─────────────
+
+    public static IEnumerable<object[]> GoldenExamples() =>
+        Directory.GetFiles(Path.Combine(ExamplesDir(), "expected"), "*.trace")
+            .Select(f => new object[] { Path.GetFileNameWithoutExtension(f) });
+
+    [Theory]
+    [MemberData(nameof(GoldenExamples))]
+    public async Task Examples_Golden(string name)
+    {
+        var script = Path.Combine(ExamplesDir(), name + ".mbs");
+        var expected = File.ReadAllText(Path.Combine(ExamplesDir(), "expected", name + ".trace")).Replace("\r\n", "\n");
+        var (code, stdout, stderr) = await Cli(["run", script, "--trace"]);
+        var actual = Normalize(stdout) + $"exit {code}\n";
+        if (Environment.GetEnvironmentVariable("MODSCRIPT_UPDATE_GOLDEN") == "1")
+        {
+            File.WriteAllText(Path.Combine(ExamplesDir(), "expected", name + ".trace"), actual);
+            return;
+        }
+        Assert.True(expected == actual, $"golden 不符（設定 MODSCRIPT_UPDATE_GOLDEN=1 可更新）\nstderr:\n{stderr}\nactual:\n{actual}");
+    }
+
+    private static string ExamplesDir()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !Directory.Exists(Path.Combine(dir.FullName, "examples"))) dir = dir.Parent;
+        return Path.Combine(dir!.FullName, "examples");
+    }
+}

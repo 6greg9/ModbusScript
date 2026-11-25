@@ -1,0 +1,15 @@
+// 啟動流程：送出啟動命令，等待裝置回報 running bit，逾時則失敗
+// （需要真實裝置或模擬器，所以不在 golden 測試內執行）
+connect tcp "192.168.1.10:502" unit 1 timeout 1s
+option wait_every = 50ms
+
+hr[0].0 = ON                                    // 啟動命令
+wait hr[1].0 == 1 timeout 5s else fail "裝置沒有進入 running"
+log "running，速度 = {ir[0]} rpm"
+
+delay 2s
+expect ir[1] == 0 else fail "異常代碼 {ir[1]}"
+
+finally {
+    hr[0].0 = OFF                               // 一定要關掉啟動命令
+}

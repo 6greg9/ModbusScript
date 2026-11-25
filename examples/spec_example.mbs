@@ -1,0 +1,32 @@
+// SPEC 4.1 的範例
+connect tcp "192.168.1.10:502" unit 1 timeout 1s
+option byteorder = CDAB
+
+coil[0] = ON                       // FC05
+hr[100] = 1234                     // FC06
+hr[200]:f32 = 3.14                 // FC16，2 個暫存器
+hr[300..303] = [1, 2, 3, 4]        // FC16
+
+let speed = ir[10]:i32             // FC04
+log "speed = {speed}"
+
+wait hr[100].3 == 1 every 100ms timeout 5s else fail "start bit 沒起來"
+delay 500ms
+expect di[5] == ON else fail "門沒關"
+
+repeat 10 as i {
+    hr[400 + i] = i * 10
+    if ir[20] > 900 {
+        log "超過上限"
+        break
+    }
+}
+
+loop {
+    hr[0] = hr[0] + 1
+    delay 1s
+}
+
+finally {
+    coil[0] = OFF
+}

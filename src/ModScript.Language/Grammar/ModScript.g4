@@ -1,0 +1,75 @@
+grammar ModScript;
+
+// 與 SPEC.md 第 5 節相同，差異記錄於 docs/decisions.md（D-001、D-002）。
+
+// ================= parser =================
+script       : NL* (stmt (NL+ stmt)*)? NL* (finallyBlock NL*)? EOF ;
+finallyBlock : 'finally' block ;
+block        : '{' NL* (stmt NL+)* '}' ;
+
+stmt         : connectStmt | unitStmt | optionStmt
+             | writeStmt   | letStmt
+             | waitStmt    | delayStmt | expectStmt | failStmt | logStmt
+             | ifStmt      | repeatStmt | whileStmt | loopStmt | breakStmt
+             ;
+
+connectStmt  : 'connect' transport=('tcp' | 'rtu') STRING connOpt* ;
+connOpt      : key=('unit' | 'timeout' | ID) (literal | ID) ;   // ID: baud, parity, stopbits；值可為 ID（parity N）
+unitStmt     : 'unit' expr ;
+optionStmt   : 'option' ID '=' (ID | literal) ;
+
+writeStmt    : regRef '=' expr ;
+letStmt      : 'let' ID '=' expr ;
+
+waitStmt     : 'wait' expr ('every' expr)? ('timeout' expr)? ('else' failStmt)? ;
+delayStmt    : 'delay' expr ;
+expectStmt   : 'expect' expr ('else' failStmt)? ;
+failStmt     : 'fail' STRING? ;
+logStmt      : 'log' STRING ;
+
+ifStmt       : 'if' expr block ('else' (ifStmt | block))? ;
+repeatStmt   : 'repeat' expr ('as' ID)? block ;
+whileStmt    : 'while' expr ('timeout' expr)? block ;
+loopStmt     : 'loop' block ;
+breakStmt    : 'break' ;
+
+regRef       : space=('coil' | 'di' | 'hr' | 'ir')
+               '[' expr ('..' expr)? ']'
+               ('.' INT)?
+               (':' dtype)? ;
+dtype        : 'u16' | 'i16' | 'u32' | 'i32' | 'f32' | 'f64' ;
+
+expr         : '(' expr ')'                                          # Paren
+             | regRef                                                # Read
+             | '[' expr (',' expr)* ']'                              # Array
+             | literal                                               # Lit
+             | ID                                                    # Var
+             | op=('-' | '~') expr                                   # Unary
+             | expr op=('*' | '/' | '%') expr                        # Mul
+             | expr op=('+' | '-') expr                              # Add
+             | expr op=('<<' | '>>') expr                            # Shift
+             | expr op='&' expr                                      # BitAnd
+             | expr op='|' expr                                      # BitOr
+             | expr op=('==' | '!=' | '<' | '<=' | '>' | '>=') expr  # Cmp
+             | 'not' expr                                            # Not
+             | expr 'and' expr                                       # And
+             | expr 'or' expr                                        # Or
+             ;
+
+// 字串插值 {expr} 的二次解析入口（D-002）
+interpolationExpr : expr EOF ;
+
+literal      : INT | HEX | FLOAT | DURATION | STRING
+             | 'ON' | 'OFF' | 'true' | 'false' ;
+
+// ================= lexer =================
+DURATION     : DIGITS ('ms' | 's' | 'm' | 'h') ;   // 'h' 見 D-003
+HEX          : '0x' [0-9a-fA-F]+ ;
+FLOAT        : DIGITS '.' DIGITS ;
+INT          : DIGITS ;
+fragment DIGITS : [0-9]+ ;
+STRING       : '"' (~["\\\r\n] | '\\' .)* '"' ;
+ID           : [a-zA-Z_] [a-zA-Z_0-9]* ;
+COMMENT      : ('//' | '#') ~[\r\n]* -> skip ;
+NL           : '\r'? '\n' ;
+WS           : [ \t]+ -> skip ;

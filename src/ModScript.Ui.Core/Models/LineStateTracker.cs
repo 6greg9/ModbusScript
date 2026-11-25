@@ -1,0 +1,130 @@
+using ModScript.Language.Ast;
+using ModScript.Runtime;
+
+namespace ModScript.Ui.Core.Models;
+
+/// <summary>編輯器上每一行的執行狀態（SPEC M6：執行中、等待、完成、失敗）。</summary>
+public enum LineStatus { None, Running, Waiting, Done, Failed, Stopped }
+
+public readonly record struct WaitInfo(int PollCount, string LastValue);
+
+/// <summary>
+/// 把執行事件彙整成「每一行目前的狀態」。只在單一執行緒（UI）使用。
+/// 迴圈行的迭代次數：由 AST 預先算出每個陳述句外層的迴圈行，
+/// 再用 LineEntered.LoopIterations（由外到內）對應回去。
+/// </summary>
+public sealed class LineStateTracker
+{
+    private readonly Dictionary<int, LineStatus> _status = new();
+    private readonly Dictionary<int, int> _loopCounts = new();
+    private readonly Dictionary<int, WaitInfo> _waits = new();
+    private readonly Dictionary<int, int[]> _loopChain = new();
+
+    /// <summary>每次 Apply 改變狀態時遞增，View 用來判斷是否需要重繪。</summary>
+    public int Version { get; private set; }
+
+    /// <summary>最近進入的陳述句所在行（結束後為 null）。</summary>
+    public int? CurrentLine { get; private set; }
+
+    /// <summary>目前停在的行（Step / Pause / 斷點）。</summary>
+    public int? PausedLine { get; private set; }
+    public PauseReason? PauseReason { get; private set; }
+
+    public bool IsEmpty => _status.Count == 0;
+
+    public void Reset(ScriptNode? script)
+    {
+        _status.Clear();
+        _loopCounts.Clear();
+        _waits.Clear();
+        _loopChain.Clear();
+        CurrentLine = null;
+        PausedLine = null;
+        PauseReason = null;
+        if (script is not null)
+        {
+            Walk(script.Body, []);
+            if (script.Finally is { } f) Walk(f.Body.Statements, []);
+        }
+        Version++;
+    }
+
+    private void Walk(IReadOnlyList<Stmt> stmts, int[] chain)
+    {
+        foreach (var s in stmts)
+        {
+            _loopChain[s.Span.StartLine] = chain;
+            switch (s)
+            {
+                case IfStmt i:
+                    foreach (var b in i.Branches) Walk(b.Body.Statements, chain);
+                    if (i.Else is { } e) Walk(e.Statements, chain);
+                    break;
+                case RepeatStmt r: Walk(r.Body.Statements, [.. chain, s.Span.StartLine]); break;
+                case WhileStmt w: Walk(w.Body.Statements, [.. chain, s.Span.StartLine]); break;
+                case LoopStmt l: Walk(l.Body.Statements, [.. chain, s.Span.StartLine]); break;
+            }
+        }
+    }
+
+    public LineStatus StatusOf(int line) => _status.TryGetValue(line, out var s) ? s : LineStatus.None;
+
+    /// <summary>迴圈行目前是第幾圈（1-based）；不是迴圈或還沒跑過為 null。</summary>
+    public int? LoopCountOf(int line) => _loopCounts.TryGetValue(line, out var c) ? c : null;
+
+    public WaitInfo? WaitOf(int line) => _waits.TryGetValue(line, out var w) ? w : null;
+
+    public IReadOnlyDictionary<int, LineStatus> Statuses => _status;
+    public IReadOnlyDictionary<int, int> LoopCounts => _loopCounts;
+
+    public void Apply(ExecEvent e)
+    {
+        switch (e)
+        {
+            case ScriptStarted:
+                _status.Clear();
+                _loopCounts.Clear();
+                _waits.Clear();
+                break;
+            case LineEntered l:
+            {
+                var line = l.Span.StartLine;
+                _status[line] = LineStatus.Running;
+                CurrentLine = line;
+                PausedLine = null;
+                PauseReason = null;
+                if (_loopChain.TryGetValue(line, out var chain))
+                {
+                    var n = Math.Min(chain.Length, l.LoopIterations.Count);
+                    for (int k = 0; k < n; k++) _loopCounts[chain[k]] = l.LoopIterations[k] + 1;
+                }
+                break;
+            }
+            case LineWaiting w:
+                _status[w.Span.StartLine] = LineStatus.Waiting;
+                _waits[w.Span.StartLine] = new WaitInfo(w.PollCount, w.LastValue);
+                break;
+            case LineExited x:
+                _status[x.Span.StartLine] = x.Result switch
+                {
+                    LineResult.Ok => LineStatus.Done,
+                    LineResult.Failed => LineStatus.Failed,
+                    _ => LineStatus.Stopped,
+                };
+                break;
+            case Paused p:
+                PausedLine = p.Span.StartLine;
+                PauseReason = p.Reason;
+                CurrentLine = p.Span.StartLine;
+                break;
+            case ScriptFinished:
+                CurrentLine = null;
+                PausedLine = null;
+                PauseReason = null;
+                break;
+            default:
+                return;
+        }
+        Version++;
+    }
+}

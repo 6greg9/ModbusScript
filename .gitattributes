@@ -1,0 +1,3 @@
+* text=auto
+*.trace text eol=lf
+*.png binary

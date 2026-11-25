@@ -1,0 +1,411 @@
+using System.IO;
+using System.Diagnostics;
+using System.Globalization;
+using System.Reactive;
+using System.Reactive.Disposables;
+using System.Reactive.Linq;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using ModScript.Runtime;
+using ModScript.Ui.Core.Models;
+using ModScript.Ui.Core.Services;
+using ModScript.Ui.Infrastructure;
+using ReactiveUI;
+
+namespace ModScript.Ui.ViewModels;
+
+/// <summary>
+/// 主畫面。業務邏輯在 Core 的 service；這裡只負責協調：
+/// - CommunityToolkit：可繫結屬性（[ObservableProperty]）與檔案命令（[RelayCommand]）。
+/// - ReactiveUI / Rx：Run / Step / Pause / Stop（ReactiveCommand，可否執行由 RunState 推導）、
+///   事件批次、經過時間計時。
+/// </summary>
+public sealed partial class MainViewModel : ObservableObject, IDisposable
+{
+    public const string DefaultScript = """
+        // ModScript — F5 執行、F10 單步、F9 斷點；勾選「模擬裝置」可在沒有 PLC 時試跑
+        connect tcp "127.0.0.1:502" unit 1 timeout 1s
+
+        hr[0] = 0
+        repeat 5 as i {
+            hr[10 + i] = i * 100
+            log "寫入 hr[{10 + i}] = {i * 100}"
+            delay 200ms
+        }
+
+        loop {
+            hr[0] = hr[0] + 1
+            if hr[0] >= 3 {
+                break
+            }
+            delay 300ms
+        }
+        log "完成，hr[0] = {hr[0]}"
+
+        finally {
+            coil[0] = OFF
+        }
+        """;
+
+    private readonly IScriptRunService _run;
+    private readonly IScriptFileService _files;
+    private readonly IDialogService _dialogs;
+    private readonly AppSchedulers _schedulers;
+    private readonly CompositeDisposable _subscriptions = new();
+    private readonly Stopwatch _clock = new();
+    private string? _lastResult;
+    private string? _finishMessage;
+    private Func<int, string> _lineText = _ => "";
+
+    public MainViewModel(
+        IScriptRunService run,
+        IScriptFileService files,
+        IDialogService dialogs,
+        AppSchedulers schedulers,
+        EditorViewModel editor,
+        PacketsViewModel packets,
+        OutputViewModel output,
+        ProblemsViewModel problems)
+    {
+        _run = run;
+        _files = files;
+        _dialogs = dialogs;
+        _schedulers = schedulers;
+        Editor = editor;
+        Packets = packets;
+        Output = output;
+        Problems = problems;
+
+        var state = this.WhenAnyValue(x => x.RunState);
+        RunCommand = Reactive(ExecuteRun, state.Select(s => s is RunState.Idle or RunState.Paused));
+        StepCommand = Reactive(ExecuteStep, state.Select(s => s is RunState.Idle or RunState.Paused));
+        PauseCommand = Reactive(_run.Pause, state.Select(s => s == RunState.Running));
+        StopCommand = Reactive(_run.Stop, state.Select(s => s is RunState.Running or RunState.Paused));
+
+        _subscriptions.Add(_run.StateChanges.ObserveOn(schedulers.Ui).Subscribe(OnStateChanged));
+        _subscriptions.Add(_run.EventBatches.ObserveOn(schedulers.Ui).Subscribe(ApplyBatch));
+
+        // 執行中每 100ms 更新經過時間
+        _subscriptions.Add(state
+            .Select(s => s == RunState.Idle
+                ? Observable.Empty<long>()
+                : Observable.Interval(TimeSpan.FromMilliseconds(100), schedulers.Ui))
+            .Switch()
+            .Subscribe(_ => ElapsedText = FormatElapsed(_clock.Elapsed)));
+
+        _subscriptions.Add(Editor.WhenAnyValue(x => x.Diagnostics).Subscribe(Problems.Update));
+        Editor.BreakpointsChanged += (_, _) => _run.SetBreakpoints(Editor.BreakpointLines);
+        Editor.Document.TextChanged += (_, _) => IsDirty = true;
+
+        Editor.Load(DefaultScript);
+        IsDirty = false;
+    }
+
+    private ReactiveCommand<Unit, Unit> Reactive(Action action, IObservable<bool> canExecute)
+    {
+        var cmd = ReactiveCommand.Create(action, canExecute, _schedulers.Ui);
+        _subscriptions.Add(cmd.ThrownExceptions.Subscribe(ex => Output.Log.Add(OutputKind.Error, ex.Message)));
+        return cmd;
+    }
+
+    public EditorViewModel Editor { get; }
+    public PacketsViewModel Packets { get; }
+    public OutputViewModel Output { get; }
+    public ProblemsViewModel Problems { get; }
+
+    public ReactiveCommand<Unit, Unit> RunCommand { get; }
+    public ReactiveCommand<Unit, Unit> StepCommand { get; }
+    public ReactiveCommand<Unit, Unit> PauseCommand { get; }
+    public ReactiveCommand<Unit, Unit> StopCommand { get; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsIdle), nameof(StateText))]
+    [NotifyCanExecuteChangedFor(nameof(NewCommand), nameof(OpenCommand))]
+    private RunState _runState;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Title), nameof(DocumentName))]
+    private string? _filePath;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Title))]
+    private bool _isDirty;
+
+    /// <summary>使用記憶體內的模擬裝置（FakeTransport）取代真實連線。</summary>
+    [ObservableProperty]
+    private bool _useSimulator;
+
+    [ObservableProperty]
+    private string _statusText = "就緒";
+
+    [ObservableProperty]
+    private string _elapsedText = "";
+
+    /// <summary>下方分頁：0 輸出、1 問題。</summary>
+    [ObservableProperty]
+    private int _selectedBottomTab;
+
+    public bool IsIdle => RunState == RunState.Idle;
+    public string DocumentName => FilePath is null ? "未命名.mbs" : Path.GetFileName(FilePath);
+    public string Title => $"{DocumentName}{(IsDirty ? " *" : "")} — ModScript";
+
+    public string StateText => RunState switch
+    {
+        RunState.Running => "執行中",
+        RunState.Paused => "已暫停",
+        RunState.Stopping => "停止中…",
+        _ => _lastResult ?? "閒置",
+    };
+
+    // ───────────── 執行控制 ─────────────
+
+    private void ExecuteRun()
+    {
+        if (RunState == RunState.Paused) _run.Resume();
+        else StartRun(startPaused: false);
+    }
+
+    private void ExecuteStep()
+    {
+        if (RunState == RunState.Paused) _run.Step();
+        else StartRun(startPaused: true);
+    }
+
+    private void StartRun(bool startPaused)
+    {
+        var lines = Editor.SnapshotLines();
+        _lineText = l => l >= 1 && l <= lines.Length ? StripComment(lines[l - 1]).Trim() : "";
+        Packets.Log.LineText = _lineText;
+        var result = _run.Start(new RunRequest(
+            Editor.Document.Text,
+            startPaused,
+            Editor.BreakpointLines,
+            UseSimulator ? TransportMode.Simulated : TransportMode.Device));
+
+        if (!result.Started)
+        {
+            var diags = result.Compilation.Diagnostics;
+            Editor.Diagnostics = diags;
+            var n = diags.Count(d => d.IsError);
+            Output.Log.Add(OutputKind.Error, $"靜態檢查失敗：{n} 個錯誤，未執行");
+            StatusText = "靜態檢查失敗";
+            SelectedBottomTab = 1;
+            if (diags.FirstOrDefault(d => d.IsError) is { } first) Editor.Reveal(first.Span.StartLine);
+            return;
+        }
+
+        Editor.Diagnostics = result.Compilation.Diagnostics;
+        Editor.Tracker.Reset(result.Compilation.Script);
+        Packets.Clear();
+        SelectedBottomTab = 0;
+        _lastResult = null;
+        _finishMessage = null;
+        _clock.Restart();
+        ElapsedText = FormatElapsed(TimeSpan.Zero);
+        Editor.NotifyVisualsChanged();
+    }
+
+    private void OnStateChanged(RunState state)
+    {
+        RunState = state;
+        Editor.IsReadOnly = state != RunState.Idle;
+        if (state == RunState.Idle) _clock.Stop();
+        UpdateStatus();
+    }
+
+    /// <summary>套用一個事件批次（UI 執行緒，約 30 Hz）。</summary>
+    internal void ApplyBatch(IList<ExecEvent> batch)
+    {
+        var before = Editor.Tracker.CurrentLine;
+        foreach (var e in batch)
+        {
+            Editor.Tracker.Apply(e);
+            Packets.Log.Apply(e);
+            Output.Log.Apply(e);
+            if (e is ScriptFinished f) OnFinished(f);
+        }
+        Packets.Refresh();
+        Editor.NotifyVisualsChanged();
+        if (Editor.FollowExecution && Editor.Tracker.CurrentLine is { } cur && cur != before) Editor.Reveal(cur);
+        UpdateStatus();
+    }
+
+    private void OnFinished(ScriptFinished f)
+    {
+        _clock.Stop();
+        ElapsedText = FormatElapsed(_clock.Elapsed);
+        _lastResult = f.Status switch
+        {
+            FinishStatus.Completed => "完成",
+            FinishStatus.Stopped => "已停止",
+            _ => "失敗",
+        };
+        if (f.Finally is { Status: not FinallyStatus.Completed }) _lastResult += "（finally 未完成）";
+        _finishMessage = _lastResult;
+        if (f.Error is { } err)
+        {
+            Editor.Reveal(err.Span.StartLine);
+            _finishMessage = $"失敗：L{err.Span.StartLine} {err.Code} {err.Message}";
+        }
+        else if (f.Finally is { Error: { } fe })
+        {
+            _finishMessage = $"{_lastResult}：L{fe.Span.StartLine} {fe.Code} {fe.Message}";
+        }
+        OnPropertyChanged(nameof(StateText));
+    }
+
+    private void UpdateStatus()
+    {
+        var t = Editor.Tracker;
+        if (_finishMessage is not null)
+        {
+            // 已收到 ScriptFinished（RunState 可能稍後才回到 Idle）
+            StatusText = _finishMessage;
+            OnPropertyChanged(nameof(StateText));
+            return;
+        }
+        switch (RunState)
+        {
+            case RunState.Running:
+                StatusText = t.CurrentLine is { } l ? $"L{l}  {_lineText(l)}" : "";
+                break;
+            case RunState.Paused:
+                var reason = t.PauseReason switch
+                {
+                    PauseReason.Breakpoint => "斷點",
+                    PauseReason.Step => "單步",
+                    _ => "暫停",
+                };
+                StatusText = t.PausedLine is { } p ? $"停在 L{p}（{reason}）— F5 繼續、F10 單步" : "已暫停";
+                break;
+            case RunState.Stopping:
+                StatusText = "停止中，執行 finally…";
+                break;
+        }
+        OnPropertyChanged(nameof(StateText));
+    }
+
+    private static string FormatElapsed(TimeSpan t) =>
+        t.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture) + " s";
+
+    private static string StripComment(string line)
+    {
+        bool inString = false;
+        for (int i = 0; i < line.Length; i++)
+        {
+            char c = line[i];
+            if (inString)
+            {
+                if (c == '\\') i++;
+                else if (c == '"') inString = false;
+            }
+            else if (c == '"') inString = true;
+            else if (c == '#' || (c == '/' && i + 1 < line.Length && line[i + 1] == '/')) return line[..i];
+        }
+        return line;
+    }
+
+    // ───────────── 檔案 ─────────────
+
+    [RelayCommand(CanExecute = nameof(IsIdle))]
+    private async Task NewAsync()
+    {
+        if (!await ConfirmDiscardAsync()) return;
+        Editor.Load("connect tcp \"127.0.0.1:502\"\n\n");
+        FilePath = null;
+        IsDirty = false;
+        ResetRunViews();
+    }
+
+    [RelayCommand(CanExecute = nameof(IsIdle))]
+    private async Task OpenAsync()
+    {
+        if (!await ConfirmDiscardAsync()) return;
+        var path = _dialogs.PickOpenFile();
+        if (path is not null) await OpenFileAsync(path);
+    }
+
+    public async Task OpenFileAsync(string path)
+    {
+        try
+        {
+            var text = await _files.LoadAsync(path);
+            Editor.Load(text);
+            FilePath = Path.GetFullPath(path);
+            IsDirty = false;
+            ResetRunViews();
+            Output.Log.Add(OutputKind.Info, $"開啟 {FilePath}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _dialogs.ShowError($"無法開啟 {path}：{ex.Message}");
+        }
+    }
+
+    [RelayCommand]
+    private Task<bool> SaveAsync() => FilePath is null ? SaveAsAsyncCore() : SaveToAsync(FilePath);
+
+    [RelayCommand]
+    private Task<bool> SaveAsAsync() => SaveAsAsyncCore();
+
+    private async Task<bool> SaveAsAsyncCore()
+    {
+        var path = _dialogs.PickSaveFile(FilePath);
+        return path is not null && await SaveToAsync(path);
+    }
+
+    private async Task<bool> SaveToAsync(string path)
+    {
+        try
+        {
+            await _files.SaveAsync(path, Editor.Document.Text);
+            FilePath = Path.GetFullPath(path);
+            IsDirty = false;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _dialogs.ShowError($"無法儲存 {path}：{ex.Message}");
+            return false;
+        }
+    }
+
+    private async Task<bool> ConfirmDiscardAsync()
+    {
+        if (!IsDirty) return true;
+        return _dialogs.AskSaveChanges(DocumentName) switch
+        {
+            SaveChoice.Save => await SaveAsync(),
+            SaveChoice.Discard => true,
+            _ => false,
+        };
+    }
+
+    private void ResetRunViews()
+    {
+        Editor.Tracker.Reset(null);
+        Packets.Clear();
+        _lastResult = null;
+        _finishMessage = null;
+        StatusText = "就緒";
+        ElapsedText = "";
+        Editor.NotifyVisualsChanged();
+    }
+
+    /// <summary>關閉視窗前：執行中先停止並等 finally，再確認未儲存的變更。</summary>
+    public async Task<bool> ConfirmCloseAsync()
+    {
+        if (_run.State != RunState.Idle)   // 以 service 為準（VM 的 RunState 經過 dispatcher，可能慢一拍）
+        {
+            if (!_dialogs.Confirm("script 執行中。要停止（會執行 finally）並關閉嗎？")) return false;
+            await _run.StopAndWaitAsync();
+        }
+        return await ConfirmDiscardAsync();
+    }
+
+    public void Dispose()
+    {
+        _subscriptions.Dispose();
+        Editor.Dispose();
+    }
+}

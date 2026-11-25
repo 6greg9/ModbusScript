@@ -1,0 +1,235 @@
+using System.Globalization;
+using System.Text;
+using ModScript.Language;
+using ModScript.Runtime;
+using ModScript.Runtime.Transport;
+
+namespace ModScript.Cli;
+
+/// <summary>
+/// modscript check / run。與 Console 解耦，方便測試。
+/// 結束代碼：0 Completed、1 Failed、2 Stopped、3 靜態檢查錯誤、4 參數或檔案錯誤。
+/// </summary>
+public sealed class CliApp(TextWriter stdout, TextWriter stderr)
+{
+    public const int ExitCompleted = 0;
+    public const int ExitFailed = 1;
+    public const int ExitStopped = 2;
+    public const int ExitCheckErrors = 3;
+    public const int ExitUsage = 4;
+
+    /// <summary>測試可替換 transport（預設 NModbus）。</summary>
+    public ITransportFactory TransportFactory { get; init; } = new NModbusTransportFactory();
+
+    /// <summary>run 開始時呼叫（Program 用來接上 Ctrl+C）。</summary>
+    public Action<ExecutionControl>? OnRunStarted { get; init; }
+
+    public async Task<int> RunAsync(string[] args)
+    {
+        if (args.Length == 0 || args[0] is "-h" or "--help" or "help")
+        {
+            PrintUsage(args.Length == 0 ? stderr : stdout);
+            return args.Length == 0 ? ExitUsage : ExitCompleted;
+        }
+        if (args[0] is "--version" or "-v")
+        {
+            stdout.WriteLine($"modscript {typeof(CliApp).Assembly.GetName().Version?.ToString(3)}");
+            return ExitCompleted;
+        }
+
+        var command = args[0];
+        var rest = args.Skip(1).ToList();
+        bool trace = rest.Remove("--trace");
+        var unknown = rest.Where(a => a.StartsWith('-')).ToList();
+        if (command is not ("check" or "run") || rest.Count != 1 || unknown.Count > 0 || (trace && command == "check"))
+        {
+            if (unknown.Count > 0) stderr.WriteLine($"未知的選項：{string.Join(" ", unknown)}");
+            PrintUsage(stderr);
+            return ExitUsage;
+        }
+
+        var path = rest[0];
+        string source;
+        try
+        {
+            source = await File.ReadAllTextAsync(path, Encoding.UTF8);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            stderr.WriteLine($"無法讀取 {path}：{ex.Message}");
+            return ExitUsage;
+        }
+
+        var lines = source.Replace("\r\n", "\n").Split('\n');
+        var compiled = ScriptCompiler.Compile(source);
+        foreach (var d in compiled.Diagnostics) PrintDiagnostic(path, d, lines);
+
+        if (compiled.HasErrors)
+        {
+            var n = compiled.Diagnostics.Count(d => d.IsError);
+            stderr.WriteLine($"靜態檢查失敗：{n} 個錯誤");
+            return ExitCheckErrors;
+        }
+        if (command == "check")
+        {
+            var w = compiled.Diagnostics.Count(d => d.Severity == Severity.Warning);
+            stdout.WriteLine(w == 0 ? "檢查通過" : $"檢查通過（{w} 個警告）");
+            return ExitCompleted;
+        }
+
+        return await Execute(path, compiled.Script!, lines, trace);
+    }
+
+    private async Task<int> Execute(string path, Language.Ast.ScriptNode script, string[] lines, bool trace)
+    {
+        using var control = new ExecutionControl();
+        var interp = new Interpreter(script, TransportFactory, control);
+        OnRunStarted?.Invoke(control);
+
+        var printer = new TracePrinter(stdout, lines, trace);
+        var consume = Task.Run(async () =>
+        {
+            await foreach (var e in interp.Events.ReadAllAsync()) printer.Print(e);
+        });
+        var result = await interp.RunAsync();
+        await consume;
+        stdout.Flush();
+
+        switch (result.Status)
+        {
+            case FinishStatus.Completed:
+                stderr.WriteLine("完成");
+                break;
+            case FinishStatus.Stopped:
+                stderr.WriteLine("已停止");
+                break;
+            case FinishStatus.Failed:
+                stderr.Write("失敗：");
+                PrintDiagnostic(path, result.Error!, lines);
+                break;
+        }
+        if (result.Finally is { Status: not FinallyStatus.Completed } fin)
+        {
+            stderr.Write(fin.Status == FinallyStatus.TimedOut ? "finally 逾時：" : "finally 失敗：");
+            if (fin.Error is not null) PrintDiagnostic(path, fin.Error, lines);
+            else stderr.WriteLine();
+        }
+
+        return result.Status switch
+        {
+            FinishStatus.Completed => ExitCompleted,
+            FinishStatus.Stopped => ExitStopped,
+            _ => ExitFailed,
+        };
+    }
+
+    private void PrintDiagnostic(string path, Diagnostic d, string[] lines)
+    {
+        var sev = d.Severity switch { Severity.Error => "error", Severity.Warning => "warning", _ => "info" };
+        stderr.WriteLine($"{path}({d.Span.StartLine},{d.Span.StartCol}): {sev} {d.Code}: {d.Message}");
+        if (d.Span.StartLine < 1 || d.Span.StartLine > lines.Length) return;
+        var line = lines[d.Span.StartLine - 1].TrimEnd('\r');
+        stderr.WriteLine($"    {line}");
+        var start = Math.Clamp(d.Span.StartCol - 1, 0, line.Length);
+        var width = d.Span.EndLine == d.Span.StartLine ? Math.Max(1, d.Span.EndCol - d.Span.StartCol) : Math.Max(1, line.Length - start);
+        var pad = new string(line.Take(start).Select(c => c == '\t' ? '\t' : ' ').ToArray());
+        stderr.WriteLine($"    {pad}{new string('^', Math.Min(width, Math.Max(1, line.Length - start)))}");
+    }
+
+    private static void PrintUsage(TextWriter w)
+    {
+        w.WriteLine("""
+            用法：
+              modscript check <script.mbs>            只做 parse + 靜態檢查
+              modscript run   <script.mbs> [--trace]  執行；--trace 顯示行號與封包
+
+            執行中按 Ctrl+C 停止（會執行 finally），再按一次強制結束。
+            結束代碼：0 完成、1 失敗、2 已停止、3 靜態檢查錯誤、4 參數或檔案錯誤
+            """);
+    }
+}
+
+/// <summary>
+/// 把執行事件印成 trace：
+/// <code>
+/// [  0.012s] L3   hr[100] = 1234
+///             TX 00 01 00 00 00 06 01 06 00 64 04 D2
+///             RX 00 01 00 00 00 06 01 06 00 64 04 D2  (12 ms)
+/// </code>
+/// 沒有 --trace 時只印 log。
+/// </summary>
+public sealed class TracePrinter(TextWriter output, string[] sourceLines, bool trace)
+{
+    private const string Indent = "            ";
+    private DateTimeOffset? _start;
+    private int _lastLine;
+
+    public void Print(ExecEvent e)
+    {
+        _start ??= e.Time;
+        switch (e)
+        {
+            case LineEntered l when trace:
+                Header(e.Time, l.Span.StartLine);
+                break;
+            case FrameSent f when trace:
+                EnsureHeader(f.Time, f.Span.StartLine);
+                output.WriteLine($"{Indent}TX {ModbusFrames.ToHex(f.Bytes)}");
+                break;
+            case FrameReceived f when trace:
+                EnsureHeader(f.Time, f.Span.StartLine);
+                output.WriteLine($"{Indent}RX {ModbusFrames.ToHex(f.Bytes)}  ({Math.Round(f.Elapsed.TotalMilliseconds).ToString(CultureInfo.InvariantCulture)} ms)");
+                break;
+            case LineWaiting w when trace:
+                EnsureHeader(w.Time, w.Span.StartLine);
+                output.WriteLine($"{Indent}WAIT #{w.PollCount} {w.LastValue}");
+                break;
+            case LogEmitted log when trace:
+                EnsureHeader(log.Time, log.Span.StartLine);
+                output.WriteLine($"{Indent}LOG {log.Message}");
+                break;
+            case LogEmitted log:
+                output.WriteLine(log.Message);
+                break;
+        }
+    }
+
+    private void Header(DateTimeOffset time, int line)
+    {
+        output.WriteLine($"{Stamp(time)} {$"L{line}",-4} {SourceText(line)}");
+        _lastLine = line;
+    }
+
+    /// <summary>封包屬於另一行時（例如 while 條件重新求值、else if）補印該行。</summary>
+    private void EnsureHeader(DateTimeOffset time, int line)
+    {
+        if (line != _lastLine && line > 0) Header(time, line);
+    }
+
+    private string Stamp(DateTimeOffset t)
+    {
+        var s = (t - _start!.Value).TotalSeconds;
+        return $"[{s.ToString("0.000", CultureInfo.InvariantCulture),7}s]";
+    }
+
+    private string SourceText(int line) =>
+        line >= 1 && line <= sourceLines.Length ? StripComment(sourceLines[line - 1]).Trim() : "";
+
+    /// <summary>去掉字串外的 // 或 # 註解。</summary>
+    public static string StripComment(string line)
+    {
+        bool inString = false;
+        for (int i = 0; i < line.Length; i++)
+        {
+            char c = line[i];
+            if (inString)
+            {
+                if (c == '\\') i++;
+                else if (c == '"') inString = false;
+            }
+            else if (c == '"') inString = true;
+            else if (c == '#' || (c == '/' && i + 1 < line.Length && line[i + 1] == '/')) return line[..i];
+        }
+        return line;
+    }
+}

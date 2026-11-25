@@ -1,0 +1,18 @@
+# build
+bin/
+obj/
+artifacts/
+TestResults/
+*.binlog
+
+# IDE
+.vs/
+.idea/
+.vscode/
+*.user
+*.suo
+*.rsuser
+
+# OS
+Thumbs.db
+.DS_Store

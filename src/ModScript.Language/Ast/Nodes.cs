@@ -1,0 +1,163 @@
+namespace ModScript.Language.Ast;
+
+public abstract record Node(SourceSpan Span);
+
+// ───────────────────────── 共用列舉 ─────────────────────────
+
+public enum AddressSpace { Coil, DiscreteInput, InputRegister, HoldingRegister }
+
+public enum DataType { U16, I16, U32, I32, F32, F64 }
+
+public enum TransportKind { Tcp, Rtu }
+
+public enum UnaryOp { Negate, BitNot, Not }
+
+public enum BinaryOp
+{
+    Mul, Div, Mod,
+    Add, Sub,
+    Shl, Shr,
+    BitAnd, BitOr,
+    Eq, Ne, Lt, Le, Gt, Ge,
+    And, Or,
+}
+
+public static class AstExtensions
+{
+    public static int RegisterCount(this DataType t) => t switch
+    {
+        DataType.U16 or DataType.I16 => 1,
+        DataType.U32 or DataType.I32 or DataType.F32 => 2,
+        DataType.F64 => 4,
+        _ => throw new ArgumentOutOfRangeException(nameof(t)),
+    };
+
+    public static bool IsFloat(this DataType t) => t is DataType.F32 or DataType.F64;
+
+    public static bool IsBitSpace(this AddressSpace s) => s is AddressSpace.Coil or AddressSpace.DiscreteInput;
+
+    public static bool IsReadOnly(this AddressSpace s) => s is AddressSpace.DiscreteInput or AddressSpace.InputRegister;
+
+    public static string Keyword(this AddressSpace s) => s switch
+    {
+        AddressSpace.Coil => "coil",
+        AddressSpace.DiscreteInput => "di",
+        AddressSpace.InputRegister => "ir",
+        AddressSpace.HoldingRegister => "hr",
+        _ => "?",
+    };
+
+    public static string Keyword(this DataType t) => t.ToString().ToLowerInvariant();
+
+    public static bool IsComparison(this BinaryOp op) => op is >= BinaryOp.Eq and <= BinaryOp.Ge;
+
+    public static string Symbol(this BinaryOp op) => op switch
+    {
+        BinaryOp.Mul => "*", BinaryOp.Div => "/", BinaryOp.Mod => "%",
+        BinaryOp.Add => "+", BinaryOp.Sub => "-",
+        BinaryOp.Shl => "<<", BinaryOp.Shr => ">>",
+        BinaryOp.BitAnd => "&", BinaryOp.BitOr => "|",
+        BinaryOp.Eq => "==", BinaryOp.Ne => "!=", BinaryOp.Lt => "<", BinaryOp.Le => "<=",
+        BinaryOp.Gt => ">", BinaryOp.Ge => ">=",
+        BinaryOp.And => "and", BinaryOp.Or => "or",
+        _ => "?",
+    };
+}
+
+// ───────────────────────── 腳本與區塊 ─────────────────────────
+
+public sealed record ScriptNode(IReadOnlyList<Stmt> Body, FinallyBlock? Finally, SourceSpan Span) : Node(Span);
+
+public sealed record Block(IReadOnlyList<Stmt> Statements, SourceSpan Span) : Node(Span);
+
+public sealed record FinallyBlock(Block Body, SourceSpan Span) : Node(Span);
+
+// ───────────────────────── 陳述句 ─────────────────────────
+
+public abstract record Stmt(SourceSpan Span) : Node(Span);
+
+/// <summary>connect 的選項值：字面值或名稱（例如 parity N）。</summary>
+public sealed record ConnectOption(string Key, Expr? Literal, string? Name, SourceSpan KeySpan, SourceSpan Span) : Node(Span);
+
+public sealed record ConnectStmt(TransportKind Transport, StringLiteral Target, IReadOnlyList<ConnectOption> Options, SourceSpan Span) : Stmt(Span);
+
+public sealed record UnitStmt(Expr Value, SourceSpan Span) : Stmt(Span);
+
+/// <summary>option key = value。值為名稱時 Name 有值；為字面值時 Literal 有值。</summary>
+public sealed record OptionStmt(string Key, SourceSpan KeySpan, string? Name, Expr? Literal, SourceSpan ValueSpan, SourceSpan Span) : Stmt(Span);
+
+public sealed record WriteStmt(RegRef Target, Expr Value, SourceSpan Span) : Stmt(Span);
+
+public sealed record LetStmt(string Name, SourceSpan NameSpan, Expr Value, SourceSpan Span) : Stmt(Span);
+
+public sealed record WaitStmt(Expr Condition, Expr? Every, Expr? Timeout, FailStmt? ElseFail, SourceSpan Span) : Stmt(Span);
+
+public sealed record DelayStmt(Expr Duration, SourceSpan Span) : Stmt(Span);
+
+public sealed record ExpectStmt(Expr Condition, FailStmt? ElseFail, SourceSpan Span) : Stmt(Span);
+
+public sealed record FailStmt(StringLiteral? Message, SourceSpan Span) : Stmt(Span);
+
+public sealed record LogStmt(StringLiteral Message, SourceSpan Span) : Stmt(Span);
+
+public sealed record IfBranch(Expr Condition, Block Body, SourceSpan Span) : Node(Span);
+
+/// <summary>if / else if / else 鏈。Branches[0] 為最前面的 if。</summary>
+public sealed record IfStmt(IReadOnlyList<IfBranch> Branches, Block? Else, SourceSpan Span) : Stmt(Span);
+
+public sealed record RepeatStmt(Expr Count, string? IndexName, SourceSpan? IndexSpan, Block Body, SourceSpan Span) : Stmt(Span);
+
+public sealed record WhileStmt(Expr Condition, Expr? Timeout, Block Body, SourceSpan Span) : Stmt(Span);
+
+public sealed record LoopStmt(Block Body, SourceSpan Span) : Stmt(Span);
+
+public sealed record BreakStmt(SourceSpan Span) : Stmt(Span);
+
+// ───────────────────────── 運算式 ─────────────────────────
+
+public abstract record Expr(SourceSpan Span) : Node(Span);
+
+/// <summary>位址參照。出現在運算式中即為讀取；作為 WriteStmt.Target 時為寫入。</summary>
+public sealed record RegRef(
+    AddressSpace Space,
+    Expr Index,
+    Expr? RangeEnd,
+    int? Bit,
+    SourceSpan? BitSpan,
+    DataType? Type,
+    SourceSpan Span) : Expr(Span)
+{
+    public DataType EffectiveType => Type ?? DataType.U16;
+    public bool IsRange => RangeEnd is not null;
+}
+
+public sealed record ArrayExpr(IReadOnlyList<Expr> Items, SourceSpan Span) : Expr(Span);
+
+public sealed record VarExpr(string Name, SourceSpan Span) : Expr(Span);
+
+public sealed record UnaryExpr(UnaryOp Op, Expr Operand, SourceSpan Span) : Expr(Span);
+
+public sealed record BinaryExpr(BinaryOp Op, Expr Left, Expr Right, SourceSpan Span) : Expr(Span);
+
+public sealed record IntLiteral(long Value, SourceSpan Span) : Expr(Span);
+
+public sealed record FloatLiteral(double Value, SourceSpan Span) : Expr(Span);
+
+public sealed record BoolLiteral(bool Value, SourceSpan Span) : Expr(Span);
+
+public sealed record DurationLiteral(TimeSpan Value, SourceSpan Span) : Expr(Span);
+
+public abstract record StringPart(SourceSpan Span) : Node(Span);
+
+public sealed record TextPart(string Text, SourceSpan Span) : StringPart(Span);
+
+public sealed record ExprPart(Expr Expr, SourceSpan Span) : StringPart(Span);
+
+/// <summary>字串字面值，已拆解插值。</summary>
+public sealed record StringLiteral(IReadOnlyList<StringPart> Parts, SourceSpan Span) : Expr(Span)
+{
+    /// <summary>沒有插值時的純文字；有插值時為 null。</summary>
+    public string? PlainText => Parts.All(p => p is TextPart)
+        ? string.Concat(Parts.Cast<TextPart>().Select(p => p.Text))
+        : null;
+}

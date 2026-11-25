@@ -1,0 +1,23 @@
+// 基本讀寫：四個位址空間與各種寫入功能碼
+connect tcp "127.0.0.1:502" unit 1 timeout 1s
+
+coil[0] = ON                        // FC05
+coil[8..11] = [ON, OFF, ON, OFF]    // FC15
+hr[10] = 0x00FF                     // FC06
+hr[20..22] = [100, 200, 300]        // FC16
+
+let total = hr[20] + hr[21] + hr[22]
+log "coil[8..11] = {coil[8..11]}"
+log "hr[10] = {hr[10]}, total = {total}"
+
+if total > 500 {
+    log "total 超過 500"
+} else {
+    log "total 正常"
+}
+
+expect coil[0] == ON else fail "coil[0] 應該是 ON"
+
+finally {
+    coil[0] = OFF
+}

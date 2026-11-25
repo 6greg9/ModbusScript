@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/ModScript.Cli/ModScript.Cli.csproj" />
+    <Project Path="src/ModScript.Language/ModScript.Language.csproj" />
+    <Project Path="src/ModScript.Runtime/ModScript.Runtime.csproj" />
+    <Project Path="src/ModScript.Ui.Core/ModScript.Ui.Core.csproj" />
+    <Project Path="src/ModScript.Ui/ModScript.Ui.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ModScript.Language.Tests/ModScript.Language.Tests.csproj" />
+    <Project Path="tests/ModScript.Runtime.Tests/ModScript.Runtime.Tests.csproj" />
+    <Project Path="tests/ModScript.Ui.Tests/ModScript.Ui.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -4,6 +4,7 @@
 
 // ── 1. 連線放在 try 開頭：斷線時由最下面的 catch comm 重連 ──
 let failures = 0
+let name = "my_Name"
 try {
     connect tcp "192.168.1.87:502" unit 1 timeout 2s
     let failures = 0                // 連上了就把外層的失敗計數歸零
@@ -49,6 +50,10 @@ try {
         let n = n + 1
     }
     log "while 跑了 {n} 次"
+
+    loop {
+        delay 10ms
+    }
 
     loop {
         hr[211] = hr[211] + 2

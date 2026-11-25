@@ -24,8 +24,9 @@ public class MainViewModelTests
         await WaitUntil(() => vm.RunState == RunState.Idle);
 
         Assert.Equal(new[] { "i=0", "i=1" }, vm.Output.Entries.Where(e => e.Kind == OutputKind.Log).Select(e => e.Message));
-        Assert.Equal(LineStatus.Done, vm.Editor.Tracker.StatusOf(2));
-        Assert.Equal(2, vm.Editor.Tracker.LoopCountOf(3));
+        Assert.True(vm.Editor.Tracker.IsEmpty);                  // 成功跑完：綠色與圈數都清掉
+        Assert.Equal(LineStatus.None, vm.Editor.Tracker.StatusOf(2));
+        Assert.Null(vm.Editor.Tracker.LoopCountOf(3));
         Assert.Equal(5, f.Transports.Device.HoldingRegisters[0]);
         Assert.Equal("hr[0] = 5", vm.Packets.Groups.Single().LineText);
         Assert.Equal("完成", vm.StateText);
@@ -244,18 +245,18 @@ public class MainViewModelTests
     {
         var f = VmFixture.Create(s);
         var vm = f.Vm;
-        vm.Editor.Load(C + "hr[0] = 1\nrepeat 2 as i {\n  hr[1] = i\n}");
+        vm.Editor.Load(C + "hr[0] = 1\nrepeat 2 as i {\n  hr[1] = i\n}\nfail \"stop here\"");
         await vm.RunCommand.Execute();
-        await WaitUntil(() => vm.RunState == RunState.Idle && vm.StateText == "完成");
-        Assert.Equal(LineStatus.Done, vm.Editor.Tracker.StatusOf(2));
-        Assert.Equal(2, vm.Editor.Tracker.LoopCountOf(3));
+        await WaitUntil(() => vm.RunState == RunState.Idle && vm.StateText == "失敗");
+        Assert.Equal(LineStatus.Failed, vm.Editor.Tracker.StatusOf(6));   // 失敗的紅色保留
+        Assert.Equal(LineStatus.None, vm.Editor.Tracker.StatusOf(2));     // 完成的綠色已清掉
+        Assert.Null(vm.Editor.Tracker.LoopCountOf(3));
 
         int redraws = 0;
         vm.Editor.VisualsChanged += (_, _) => redraws++;
         vm.Editor.Document.Insert(0, "// 新增一行，行號全部往下移\n");
         Assert.True(vm.Editor.Tracker.IsEmpty);
-        Assert.Equal(LineStatus.None, vm.Editor.Tracker.StatusOf(3));
-        Assert.Null(vm.Editor.Tracker.LoopCountOf(3));
+        Assert.Equal(LineStatus.None, vm.Editor.Tracker.StatusOf(6));
         Assert.Equal(1, redraws);
 
         vm.Editor.Document.Insert(0, " ");                 // 已經清空，不需要再重繪

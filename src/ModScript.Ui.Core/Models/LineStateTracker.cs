@@ -123,6 +123,11 @@ public sealed class LineStateTracker
                 CurrentLine = null;
                 PausedLine = null;
                 PauseReason = null;
+                // 跑完只留下需要注意的行：失敗（紅）與停止（灰）。完成的綠色、迴圈圈數、wait 資訊都清掉（D-033）
+                foreach (var line in _status.Where(kv => kv.Value is not (LineStatus.Failed or LineStatus.Stopped)).Select(kv => kv.Key).ToList())
+                    _status.Remove(line);
+                _loopCounts.Clear();
+                _waits.Clear();
                 break;
             default:
                 return;

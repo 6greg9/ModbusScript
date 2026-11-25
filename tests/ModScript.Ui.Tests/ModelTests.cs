@@ -73,6 +73,38 @@ public class LineStateTrackerTests
     }
 
     [Fact]
+    public void Finished_KeepsOnlyFailedAndStopped()
+    {
+        var t = Tracker();
+        t.Apply(Started());
+        t.Apply(Enter(1)); t.Apply(Exit(1));                       // 完成
+        t.Apply(Enter(2)); t.Apply(Enter(3, 0)); t.Apply(Enter(4, 0, 0));
+        t.Apply(Exit(4, LineResult.Failed)); t.Apply(Exit(3, LineResult.Failed)); t.Apply(Exit(2, LineResult.Failed));
+        t.Apply(Enter(8)); t.Apply(Wait(8, 3, "0")); t.Apply(Exit(8, LineResult.Stopped));
+        Assert.Equal(1, t.LoopCountOf(2));
+
+        var v = t.Version;
+        t.Apply(new ScriptFinished(TestSupport.T0, FinishStatus.Failed, null, null));
+        Assert.True(t.Version > v);
+        Assert.Equal(LineStatus.None, t.StatusOf(1));                // 綠色清掉
+        Assert.Equal(LineStatus.Failed, t.StatusOf(4));              // 紅色保留
+        Assert.Equal(LineStatus.Stopped, t.StatusOf(8));             // 灰色保留
+        Assert.Null(t.LoopCountOf(2));                               // 圈數清掉
+        Assert.Null(t.WaitOf(8));                                    // wait 資訊清掉
+    }
+
+    [Fact]
+    public void Finished_Completed_LeavesNothing()
+    {
+        var t = Tracker();
+        t.Apply(Started());
+        t.Apply(Enter(1)); t.Apply(Exit(1));
+        t.Apply(Enter(2)); t.Apply(Enter(3, 0)); t.Apply(Exit(3)); t.Apply(Exit(2));
+        t.Apply(new ScriptFinished(TestSupport.T0, FinishStatus.Completed, null, null));
+        Assert.True(t.IsEmpty);
+    }
+
+    [Fact]
     public void IsEmpty_CoversEveryKindOfState()
     {
         var t = Tracker();

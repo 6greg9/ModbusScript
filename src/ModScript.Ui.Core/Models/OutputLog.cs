@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using ModScript.Language;
+using ModScript.Language.Ast;
 using ModScript.Runtime;
 
 namespace ModScript.Ui.Core.Models;
@@ -57,6 +58,10 @@ public sealed class OutputLog
             case LogEmitted l:
                 Add(OutputKind.Log, l.Message, l.Span.StartLine, l.Time);
                 break;
+            case ErrorCaught c:
+                Add(OutputKind.Warning, $"已攔截（第 {c.CatchSpan.StartLine} 行的 catch，類別 {c.Kind.Keyword()}）：{Describe(c.Error)}",
+                    c.Error.Span.StartLine, c.Time);
+                break;
             case ScriptFinished f:
                 switch (f.Status)
                 {
@@ -64,7 +69,13 @@ public sealed class OutputLog
                     case FinishStatus.Stopped: Add(OutputKind.Warning, "已停止", time: f.Time); break;
                     default: Add(OutputKind.Error, $"失敗：{Describe(f.Error)}", f.Error?.Span.StartLine, f.Time); break;
                 }
-                if (f.Finally is { Status: not FinallyStatus.Completed } fin)
+                if (f.Finally is { Status: FinallyStatus.Completed } done)
+                {
+                    // 成功時也記一筆：跑完後編輯器只留紅行，看不出 finally 有沒有跑（D-033）
+                    var ms = Math.Round(done.Elapsed.TotalMilliseconds).ToString(CultureInfo.InvariantCulture);
+                    Add(OutputKind.Info, $"finally 完成（{ms} ms）", time: f.Time);
+                }
+                else if (f.Finally is { } fin)
                 {
                     var what = fin.Status == FinallyStatus.TimedOut ? "finally 逾時" : "finally 失敗";
                     Add(OutputKind.Error, $"{what}：{Describe(fin.Error)}", fin.Error?.Span.StartLine, f.Time);
@@ -75,4 +86,16 @@ public sealed class OutputLog
     }
 
     public static string Describe(Diagnostic? d) => d is null ? "" : $"{d.Code} {d.Message}";
+
+    /// <summary>匯出用的文字：每筆一行（時間、行號、訊息），CRLF。</summary>
+    public string ToText()
+    {
+        var sb = new System.Text.StringBuilder();
+        foreach (var e in Entries)
+        {
+            sb.Append(e.TimeText).Append("  ").Append(e.LineText.PadRight(6)).Append(e.Message.Replace("\n", "\r\n" + new string(' ', e.TimeText.Length + 8)));
+            sb.Append("\r\n");
+        }
+        return sb.ToString();
+    }
 }

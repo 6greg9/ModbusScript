@@ -13,7 +13,7 @@ ModScript：操作 Modbus 裝置的腳本語言（`.mbs`）與執行器，C# / .
 
 - [SPEC.md](SPEC.md) 是唯一的規格來源。
 - 偏離或補充規格時，先在 [docs/decisions.md](docs/decisions.md) 新增一條 `D-xxx`，不要默默偏離。
-- 語言行為改變時，同步更新 `skills/modscript/references/`（文件中的 ` ```mbs ` 範例有測試會檢查）。
+- 語言行為改變時，同步更新 `skills/modscript/references/`（文件中的 ` ```mbs ` 範例有測試會檢查：靜態檢查、格式，並用模擬裝置實際執行，不能有 script 錯誤）。
 
 ## 建置與測試
 

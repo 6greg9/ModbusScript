@@ -23,7 +23,7 @@ public partial class App : Application
 {
     private ServiceProvider? _services;
 
-    /// <param name="settingsPath">偏好檔位置；null 為 %AppData%\ModScript\settings.json（snapshot 模式用暫存檔，不動使用者設定）。</param>
+    /// <param name="settingsPath">偏好檔位置；null 為執行檔目錄下的 settings.json（snapshot 模式用暫存檔，不動使用者設定）。</param>
     public static ServiceProvider BuildServices(Dispatcher dispatcher, string? settingsPath = null)
     {
         var services = new ServiceCollection();
@@ -77,6 +77,7 @@ public partial class App : Application
 
     private async Task RunSnapshot(MainWindow window, MainViewModel vm, SnapshotOptions opts)
     {
+        vm.WriteLogFile = false;   // 版面檢查不留下 log 檔（設定存在暫存檔，不影響使用者）
         window.WindowStartupLocation = WindowStartupLocation.Manual;
         window.Left = -30000;
         window.Top = -30000;

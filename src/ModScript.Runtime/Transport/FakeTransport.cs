@@ -32,8 +32,14 @@ public sealed class FakeTransport : IModbusTransport
     /// <summary>設成 true 時請求逾時（丟 TimeoutException）。</summary>
     public bool SimulateTimeout { get; set; }
 
+    /// <summary>設成 true 時請求失敗，如同連線被對方關閉（丟 IOException）。</summary>
+    public bool SimulateDisconnect { get; set; }
+
     /// <summary>ConnectAsync 失敗時要丟的例外。</summary>
     public Exception? ConnectFailure { get; set; }
+
+    /// <summary>每次 ConnectAsync 開始時呼叫（參數為第幾次連線，從 1 起算），可用來改變 ConnectFailure 等狀態。</summary>
+    public Action<int>? BeforeConnect { get; set; }
 
     public event Action<FrameDirection, byte[]>? Frame;
 
@@ -53,8 +59,10 @@ public sealed class FakeTransport : IModbusTransport
     public Task ConnectAsync(ConnectOptions options, CancellationToken ct)
     {
         ConnectCount++;
+        BeforeConnect?.Invoke(ConnectCount);
         if (ConnectFailure is not null) throw ConnectFailure;
         ConnectedWith = options;
+        IsDisposed = false;
         return Task.CompletedTask;
     }
 
@@ -71,6 +79,7 @@ public sealed class FakeTransport : IModbusTransport
         BeforeRequest?.Invoke(call);
         if (Latency > TimeSpan.Zero) await Task.Delay(Latency, ct).ConfigureAwait(false);
         if (SimulateTimeout) throw new TimeoutException("FakeTransport 模擬逾時");
+        if (SimulateDisconnect) throw new IOException("連線已被對方關閉");
 
         byte? ex;
         lock (_gate) ex = _exceptions.TryGetValue((call.FunctionCode, call.Start), out var code) ? code : null;

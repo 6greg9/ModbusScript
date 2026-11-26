@@ -3,6 +3,7 @@ using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using ModScript.Language;
 using ModScript.Runtime;
+using ModScript.Runtime.Logging;
 
 namespace ModScript.Ui.Core.Services;
 
@@ -58,6 +59,15 @@ public sealed class ScriptRunService : IScriptRunService
             var control = new ExecutionControl(request.StartPaused);
             foreach (var line in _breakpoints) control.SetBreakpoint(line);
 
+            // log 檔：寫不進去時照常執行，原因放在結果裡給 UI 提醒（D-046）
+            RunLogWriter? log = null;
+            string? logError = null;
+            if (request.Log is { } lr)
+            {
+                try { log = RunLogWriter.Create(lr.Settings, lr.ScriptName, request.Transport == TransportMode.Simulated); }
+                catch (IOException ex) { logError = ex.Message; }
+            }
+
             var interp = new Interpreter(compiled.Script!, _transports.Get(request.Transport), control, _options.Interpreter);
             _control = control;
             _state.OnNext(RunState.Running);
@@ -69,18 +79,24 @@ public sealed class ScriptRunService : IScriptRunService
                .Where(b => b.Count > 0)
                .Subscribe(b => _batches.OnNext(b), () => delivered.TrySetResult());
 
+            // log 檔在這個背景迴圈寫（原始事件、不經 30 Hz 批次），不佔 UI 執行緒，也不會被 GUI 的筆數上限截斷
             var pump = Task.Run(async () =>
             {
-                await foreach (var e in interp.Events.ReadAllAsync().ConfigureAwait(false))
+                try
                 {
-                    if (e is Paused) SetStateIf(RunState.Paused, RunState.Running);
-                    raw.OnNext(e);
+                    await foreach (var e in interp.Events.ReadAllAsync().ConfigureAwait(false))
+                    {
+                        if (e is Paused) SetStateIf(RunState.Paused, RunState.Running);
+                        log?.Write(e);
+                        raw.OnNext(e);
+                    }
                 }
+                finally { log?.Dispose(); }
                 raw.OnCompleted();
             });
 
             Completion = RunCore(interp, pump, delivered.Task, control);
-            return new RunStartResult(true, compiled);
+            return new RunStartResult(true, compiled, log?.FilePath, logError);
         }
     }
 

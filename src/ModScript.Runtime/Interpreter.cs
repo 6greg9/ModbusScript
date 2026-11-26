@@ -27,7 +27,8 @@ public sealed record ScriptResult(FinishStatus Status, Diagnostic? Error, Finall
 /// </summary>
 public sealed class Interpreter
 {
-    private enum Flow { Normal, Break }
+    /// <summary>陳述句結束後的流程。Retry 由 catch 內的 retry 產生，一路往外傳到所屬的 try（D-044）。</summary>
+    private enum Flow { Normal, Break, Retry }
 
     private sealed class Scope(Scope? parent)
     {
@@ -75,6 +76,7 @@ public sealed class Interpreter
     private IModbusTransport? _transport;
     private byte _unit = 1;
     private ByteOrder _byteOrder = ByteOrder.ABCD;
+    private bool _asciiLowFirst;   // option ascii_order = BA（D-047）
     private bool _oneBased;
     private bool _forceFc16;
     private TimeSpan _waitEvery = TimeSpan.FromMilliseconds(100);
@@ -186,7 +188,8 @@ public sealed class Interpreter
     {
         foreach (var s in stmts)
         {
-            if (await ExecStmt(s, scope, ct).ConfigureAwait(false) == Flow.Break) return Flow.Break;
+            var flow = await ExecStmt(s, scope, ct).ConfigureAwait(false);
+            if (flow != Flow.Normal) return flow;
         }
         return Flow.Normal;
     }
@@ -203,8 +206,10 @@ public sealed class Interpreter
             Emit(new LineExited(Now, s.Span, LineResult.Ok));
             return flow;
         }
-        catch (ScriptFailureException)
+        catch (ScriptFailureException f)
         {
+            // MS3103 之後連線已不能用，立即關閉；重新 connect 前的讀寫一律 MS3104（D-044）
+            if (f.Diagnostic.Code == RuntimeCodes.ConnectionError) await DropConnection().ConfigureAwait(false);
             Emit(new LineExited(Now, s.Span, LineResult.Failed));
             throw;
         }
@@ -279,10 +284,12 @@ public sealed class Interpreter
                 }
                 return i.Else is { } e ? await ExecBlock(e, scope, ct) : Flow.Normal;
             }
-            case RepeatStmt r: await Repeat(r, scope, ct); return Flow.Normal;
-            case WhileStmt w: await While(w, scope, ct); return Flow.Normal;
-            case LoopStmt l: await Loop(l, scope, ct); return Flow.Normal;
+            case RepeatStmt r: return await Repeat(r, scope, ct);
+            case WhileStmt w: return await While(w, scope, ct);
+            case LoopStmt l: return await Loop(l, scope, ct);
             case BreakStmt: return Flow.Break;
+            case TryStmt t: return await Try(t, scope, ct);
+            case RetryStmt: return Flow.Retry;
         }
         throw new InvalidOperationException($"未處理的陳述句 {s.GetType().Name}");
     }
@@ -361,11 +368,20 @@ public sealed class Interpreter
         try { await t.DisposeAsync(); } catch { }
     }
 
+    private async ValueTask DropConnection()
+    {
+        if (_transport is not { } t) return;
+        _transport = null;
+        t.Frame -= OnFrame;
+        await SafeDispose(t).ConfigureAwait(false);
+    }
+
     private void ApplyOption(OptionStmt o)
     {
         switch (o.Key)
         {
             case "byteorder" when Enum.TryParse<ByteOrder>(o.Name, out var bo): _byteOrder = bo; break;
+            case "ascii_order" when o.Name is "AB" or "BA": _asciiLowFirst = o.Name == "BA"; break;
             case "addressing" when o.Name is "zero_based" or "one_based": _oneBased = o.Name == "one_based"; break;
             case "write_mode" when o.Name is "auto" or "fc16": _forceFc16 = o.Name == "fc16"; break;
             case "wait_every" when o.Literal is DurationLiteral d: _waitEvery = d.Value; break;
@@ -427,16 +443,24 @@ public sealed class Interpreter
         return d.V;
     }
 
+    /// <summary>
+    /// 至少等待 <paramref name="t"/>（以 Stopwatch 量測，見 D-016）。
+    /// Task.Delay(TimeSpan) 會把毫秒無條件捨去（0.7ms 變成 Delay(0) 立刻完成），
+    /// 而且依系統 tick 計時，可能比要求的時間早約 1ms 完成；不足的部分以無條件進位的毫秒補等。
+    /// </summary>
     private static async Task DelayAsync(TimeSpan t, CancellationToken ct)
     {
-        var max = TimeSpan.FromMilliseconds(int.MaxValue - 1);
-        while (t > max)
+        ct.ThrowIfCancellationRequested();
+        if (t <= TimeSpan.Zero) return;
+        const double maxMs = int.MaxValue - 1;
+        var start = Stopwatch.GetTimestamp();
+        while (true)
         {
-            await Task.Delay(max, ct).ConfigureAwait(false);
-            t -= max;
+            var remaining = t - Stopwatch.GetElapsedTime(start);
+            if (remaining <= TimeSpan.Zero) return;
+            var ms = Math.Min(Math.Ceiling(remaining.TotalMilliseconds), maxMs);
+            await Task.Delay(TimeSpan.FromMilliseconds(ms), ct).ConfigureAwait(false);
         }
-        if (t > TimeSpan.Zero) await Task.Delay(t, ct).ConfigureAwait(false);
-        else ct.ThrowIfCancellationRequested();
     }
 
     // ───────────── 迴圈 ─────────────
@@ -452,7 +476,7 @@ public sealed class Interpreter
         }
     }
 
-    private async ValueTask Repeat(RepeatStmt r, Scope scope, CancellationToken ct)
+    private async ValueTask<Flow> Repeat(RepeatStmt r, Scope scope, CancellationToken ct)
     {
         var v = await Eval(r.Count, scope, new EvalContext(r.Span), ct);
         if (v is not IntValue { V: >= 0 } n)
@@ -467,14 +491,17 @@ public sealed class Interpreter
                 var start = Stopwatch.GetTimestamp();
                 _iterations[^1] = (int)Math.Min(i, int.MaxValue);
                 if (r.IndexName is { } name) loopScope.Declare(name, new IntValue(i));
-                if (await ExecBlock(r.Body, loopScope, ct) == Flow.Break) break;
+                var flow = await ExecBlock(r.Body, loopScope, ct);
+                if (flow == Flow.Break) break;
+                if (flow == Flow.Retry) return flow;
                 await IterationGuard(start, ct);
             }
         }
         finally { _iterations.RemoveAt(_iterations.Count - 1); }
+        return Flow.Normal;
     }
 
-    private async ValueTask While(WhileStmt w, Scope scope, CancellationToken ct)
+    private async ValueTask<Flow> While(WhileStmt w, Scope scope, CancellationToken ct)
     {
         TimeSpan? timeout = w.Timeout is null ? null : await EvalDuration(w.Timeout, scope, new EvalContext(w.Span), ct, "timeout");
         var sw = Stopwatch.StartNew();
@@ -490,14 +517,17 @@ public sealed class Interpreter
                 var c = await Eval(w.Condition, scope, new EvalContext(w.Span), ct);
                 if (!Operations.Truthy(c, w.Condition.Span)) break;
                 _iterations[^1] = i;
-                if (await ExecBlock(w.Body, scope, ct) == Flow.Break) break;
+                var flow = await ExecBlock(w.Body, scope, ct);
+                if (flow == Flow.Break) break;
+                if (flow == Flow.Retry) return flow;
                 await IterationGuard(start, ct);
             }
         }
         finally { _iterations.RemoveAt(_iterations.Count - 1); }
+        return Flow.Normal;
     }
 
-    private async ValueTask Loop(LoopStmt l, Scope scope, CancellationToken ct)
+    private async ValueTask<Flow> Loop(LoopStmt l, Scope scope, CancellationToken ct)
     {
         _iterations.Add(0);
         try
@@ -506,11 +536,60 @@ public sealed class Interpreter
             {
                 var start = Stopwatch.GetTimestamp();
                 _iterations[^1] = i;
-                if (await ExecBlock(l.Body, scope, ct) == Flow.Break) break;
+                var flow = await ExecBlock(l.Body, scope, ct);
+                if (flow == Flow.Break) break;
+                if (flow == Flow.Retry) return flow;
                 await IterationGuard(start, ct);
             }
         }
         finally { _iterations.RemoveAt(_iterations.Count - 1); }
+        return Flow.Normal;
+    }
+
+    // ───────────── try / catch / retry（D-044） ─────────────
+
+    private async ValueTask<Flow> Try(TryStmt t, Scope scope, CancellationToken ct)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            var start = Stopwatch.GetTimestamp();
+            ScriptFailureException caught;
+            CatchClause clause;
+            ErrorKind kind;
+            try
+            {
+                // try 區塊內的 Break 與「回到外層 try」的 Retry 都直接往外傳
+                return await ExecBlock(t.Body, scope, ct).ConfigureAwait(false);
+            }
+            catch (ScriptFailureException f) when (Match(t, f.Diagnostic) is { } m)
+            {
+                (caught, clause, kind) = (f, m.Clause, m.Kind);
+            }
+
+            Emit(new ErrorCaught(Now, clause.Span, kind, caught.Diagnostic));
+
+            var catchScope = new Scope(scope);
+            var d = caught.Diagnostic;
+            catchScope.Declare("error_kind", new StringValue(kind.Keyword()));
+            catchScope.Declare("error_code", new StringValue(d.Code));
+            catchScope.Declare("error_message", new StringValue(d.Message));
+            catchScope.Declare("error_line", new IntValue(d.Span.StartLine));
+
+            // catch 內的錯誤往外傳，不會被同一個 try 的其他 catch 攔截
+            var flow = await ExecBlock(clause.Body, catchScope, ct).ConfigureAwait(false);
+            if (flow != Flow.Retry) return flow;
+
+            Emit(new TryRetried(Now, t.Span, attempt));
+            await IterationGuard(start, ct);
+        }
+    }
+
+    private static (CatchClause Clause, ErrorKind Kind)? Match(TryStmt t, Diagnostic d)
+    {
+        if (RuntimeCodes.KindOf(d.Code) is not { } kind) return null;
+        foreach (var c in t.Catches)
+            if (c.CatchesAll || c.Kinds.Any(k => k.Kind == kind)) return (c, kind);
+        return null;
     }
 
     // ───────────────────────── 運算式 ─────────────────────────
@@ -649,6 +728,7 @@ public sealed class Interpreter
         if (regs.Length < a.Count) throw ShortResponse(r);
         if (r.Bit is { } bit) return new IntValue((regs[0] >> bit) & 1);
         var type = r.EffectiveType;
+        if (type == DataType.Ascii) return new StringValue(RegisterCodec.DecodeAscii(regs.AsSpan(0, a.Count), _asciiLowFirst));
         if (!r.IsRange) return RegisterCodec.Decode(regs, type, _byteOrder);
         var n = type.RegisterCount();
         var items = new Value[a.Elements];
@@ -696,7 +776,17 @@ public sealed class Interpreter
 
         var type = r.EffectiveType;
         ushort[] regs;
-        if (r.IsRange)
+        if (type == DataType.Ascii)
+        {
+            if (v is not StringValue s)
+                throw ScriptFailureException.At(r.Span, RuntimeCodes.TypeError, $"ascii 只能寫入字串，這裡是{v.TypeName} {v}");
+            try { regs = RegisterCodec.EncodeAscii(s.V, a.Count, _asciiLowFirst); }
+            catch (ArgumentOutOfRangeException ex)
+            {
+                throw ScriptFailureException.At(r.Span, RuntimeCodes.ValueOutOfRange, FirstLine(ex.Message));
+            }
+        }
+        else if (r.IsRange)
         {
             var arr = RequireArray(v, a.Elements, r);
             regs = arr.Items.SelectMany(x => EncodeChecked(x, type, r)).ToArray();

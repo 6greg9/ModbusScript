@@ -6,7 +6,8 @@ public abstract record Node(SourceSpan Span);
 
 public enum AddressSpace { Coil, DiscreteInput, InputRegister, HoldingRegister }
 
-public enum DataType { U16, I16, U32, I32, F32, F64 }
+/// <summary>暫存器的編碼。Ascii：每個暫存器 2 個 ASCII 字元，範圍讀成一個字串（D-047）。</summary>
+public enum DataType { U16, I16, U32, I32, F32, F64, Ascii }
 
 public enum TransportKind { Tcp, Rtu }
 
@@ -22,11 +23,28 @@ public enum BinaryOp
     And, Or,
 }
 
+/// <summary>catch 可指定的錯誤類別（D-044）。執行期代碼與類別的對應在 Runtime 的 RuntimeCodes.KindOf。</summary>
+public enum ErrorKind { Fail, Check, Modbus, Comm, Script, Internal }
+
 public static class AstExtensions
 {
+    public static string Keyword(this ErrorKind k) => k.ToString().ToLowerInvariant();
+
+    /// <summary>catch 後面的類別名稱 → 類別；未知名稱回傳 null。</summary>
+    public static ErrorKind? ParseErrorKind(string name) => name switch
+    {
+        "fail" => ErrorKind.Fail,
+        "check" => ErrorKind.Check,
+        "modbus" => ErrorKind.Modbus,
+        "comm" => ErrorKind.Comm,
+        "script" => ErrorKind.Script,
+        "internal" => ErrorKind.Internal,
+        _ => null,
+    };
+
     public static int RegisterCount(this DataType t) => t switch
     {
-        DataType.U16 or DataType.I16 => 1,
+        DataType.U16 or DataType.I16 or DataType.Ascii => 1,
         DataType.U32 or DataType.I32 or DataType.F32 => 2,
         DataType.F64 => 4,
         _ => throw new ArgumentOutOfRangeException(nameof(t)),
@@ -112,6 +130,19 @@ public sealed record WhileStmt(Expr Condition, Expr? Timeout, Block Body, Source
 public sealed record LoopStmt(Block Body, SourceSpan Span) : Stmt(Span);
 
 public sealed record BreakStmt(SourceSpan Span) : Stmt(Span);
+
+/// <summary>catch 後面列出的一個類別。名稱未知時 Kind 為 null（Analyzer 回報 MS1115）。</summary>
+public sealed record CatchKindRef(string Name, ErrorKind? Kind, SourceSpan Span) : Node(Span);
+
+/// <summary>一個 catch 子句。Kinds 為空表示攔截所有類別。Span 從 catch 關鍵字開始。</summary>
+public sealed record CatchClause(IReadOnlyList<CatchKindRef> Kinds, Block Body, SourceSpan Span) : Node(Span)
+{
+    public bool CatchesAll => Kinds.Count == 0;
+}
+
+public sealed record TryStmt(Block Body, IReadOnlyList<CatchClause> Catches, SourceSpan Span) : Stmt(Span);
+
+public sealed record RetryStmt(SourceSpan Span) : Stmt(Span);
 
 // ───────────────────────── 運算式 ─────────────────────────
 

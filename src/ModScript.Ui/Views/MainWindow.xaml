@@ -196,6 +196,14 @@
                     <CheckBox Style="{StaticResource ToolCheck}" IsChecked="{Binding Editor.FollowExecution}" Content="跟隨執行" ToolTip="執行時自動捲動到目前的行" />
                     <CheckBox Style="{StaticResource ToolCheck}" IsChecked="{Binding UseSimulator}" IsEnabled="{Binding IsIdle}" Content="模擬裝置"
                               ToolTip="使用記憶體內的模擬裝置，不連線到真實 PLC" />
+                    <Border Style="{StaticResource ToolSeparator}" />
+                    <CheckBox Style="{StaticResource ToolCheck}" IsChecked="{Binding WriteLogFile}" IsEnabled="{Binding IsIdle}" Content="寫入 log"
+                              ToolTip="執行時把輸出寫進執行檔旁 logs 資料夾的檔案（每次執行一個檔，保留 30 天）" />
+                    <CheckBox Style="{StaticResource ToolCheck}" IsChecked="{Binding LogIncludesPackets}" IsEnabled="{Binding CanChangeLogPackets}" Content="含封包"
+                              ToolTip="log 檔加上 TX / RX 封包與 wait 輪詢（檔案會大很多）" />
+                    <Button Style="{StaticResource ToolButton}" Command="{Binding OpenLogFolderCommand}" ToolTip="在檔案總管開啟 log 資料夾">
+                        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource IconText}" Text="&#xE838;" /><TextBlock Text="log 資料夾" /></StackPanel>
+                    </Button>
                 </StackPanel>
             </DockPanel>
         </Border>
@@ -286,7 +294,11 @@
                 <TabControl Style="{StaticResource FlatTabControl}" SelectedIndex="{Binding SelectedBottomTab}">
                     <TabItem Style="{StaticResource FlatTab}" Header="輸出">
                         <DockPanel>
-                            <Button DockPanel.Dock="Right" VerticalAlignment="Top" Style="{StaticResource SmallButton}" Content="清除" Command="{Binding Output.ClearCommand}" Margin="4" />
+                            <StackPanel DockPanel.Dock="Right" VerticalAlignment="Top" Margin="4">
+                                <Button Style="{StaticResource SmallButton}" Content="清除" Command="{Binding Output.ClearCommand}" />
+                                <Button Style="{StaticResource SmallButton}" Content="匯出" Command="{Binding ExportOutputCommand}" Margin="0,4,0,0"
+                                        ToolTip="把目前的輸出存成檔案" />
+                            </StackPanel>
                             <ListBox x:Name="OutputList" Style="{StaticResource PlainList}" ItemContainerStyle="{StaticResource PlainItem}"
                                      ItemsSource="{Binding Output.Entries}" ItemTemplate="{StaticResource OutputTemplate}"
                                      MouseDoubleClick="OnOutputDoubleClick" />

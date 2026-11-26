@@ -41,6 +41,21 @@ public sealed class DialogService : IDialogService
         };
     }
 
+    public string? PickExportFile(string defaultFileName)
+    {
+        var dlg = new SaveFileDialog
+        {
+            Filter = "Log (*.log)|*.log|文字檔 (*.txt)|*.txt|所有檔案 (*.*)|*.*",
+            DefaultExt = ".log",
+            Title = "匯出輸出",
+            FileName = defaultFileName,
+        };
+        return dlg.ShowDialog(Owner) == true ? dlg.FileName : null;
+    }
+
+    public void OpenFolder(string path) =>
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{path}\"") { UseShellExecute = true });
+
     public bool Confirm(string message) =>
         MessageBox.Show(Owner!, message, "ModScript", MessageBoxButton.OKCancel, MessageBoxImage.Warning) == MessageBoxResult.OK;
 

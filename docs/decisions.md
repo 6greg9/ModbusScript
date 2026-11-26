@@ -119,6 +119,7 @@ f32 讀回時轉成「該 float 的最短十進位表示」對應的 double，`h
 **D-016 wait 的細節（M3）**
 - 至少求值一次；逾時前最後一次的等待會縮短為剩餘時間，然後再求值一次才判定逾時。
 - `LineWaiting.LastValue`：條件是比較運算時為**左運算元**的值（`wait hr[100].3 == 1` 顯示 `0`/`1`），否則為整個條件的值。
+- 兩次輪詢之間、以及 `delay`，等待時間**至少**是要求的時間（以 `Stopwatch` 量測），可以晚、不會早；不足時以無條件進位的毫秒補等。原因：`Task.Delay(TimeSpan)` 會把毫秒無條件捨去，逾時前剩餘時間不到 1ms 時變成 `Task.Delay(0)` 立刻完成，`wait` 就在最後不到 1ms 內連續輪詢（FakeTransport 上量到 140 次；真實裝置上就是多送的封包）；另外它依系統 tick 計時，計時器解析度 1ms 時可能比要求早約 0.1–1ms 完成（量到 every 10ms 時間隔 9.98ms）。`InterpreterTests.Wait_UsesOptionWaitEvery` 在整個方案並行測試時偶發得到 39、117 次就是前者：每次最後一段剩餘時間落在 1ms 內的機率取決於時序。最後一次等待因進位與計時器粒度，逾時判定最多晚約一個系統 tick。
 
 **D-017 迴圈最小間隔（M3）**
 規格 6.5 要求迭代之間至少 1ms。Windows 上 `Task.Delay(1)` 實際約 15ms，所以改為「量測本次迭代耗時，不足 1ms 時以 `Task.Yield()` 補足」。可由 `InterpreterOptions.MinLoopIteration` 調整。
@@ -205,7 +206,7 @@ WPF（.NET 8）+ AvalonEdit 編輯器。MVVM 同時使用 CommunityToolkit.Mvvm 
 **D-033 行狀態與迴圈圈數**
 顏色：執行中（黃）、等待（橘，行尾顯示輪詢次數與最後值）、完成（綠）、失敗（紅）、停止（灰）；暫停行為藍底加左側色條，margin 顯示箭頭。
 迴圈圈數：執行開始時由 AST 算出每個陳述句外層的迴圈行，`LineEntered.LoopIterations` 由外到內對應，於迴圈行尾顯示「第 N 圈」。停在迴圈內第一行之前（`Paused` 先於 `LineEntered`）時，圈數會在該行真正開始後才更新。
-執行**結束時**只留下需要注意的行：失敗（紅）與停止（灰）；完成的綠色、迴圈圈數、wait 資訊都清掉（使用者要求：成功跑完不要殘留綠色）。留下的紅 / 灰保留到下次執行、開新檔、開檔，或**編輯文字**為止。行狀態以行號記錄，一旦增刪行就會對到錯的行，所以只要在閒置時改動文字就整個清除（不嘗試跟著文字移動）。執行中編輯器唯讀，不受影響。
+執行**結束時**只留下需要注意的行：失敗（紅）與停止（灰）；完成的綠色、迴圈圈數、wait 資訊都清掉（使用者要求：成功跑完不要殘留綠色）。因為 `finally` 成功的行也會被清掉，主程式失敗時畫面只剩紅行，使用者會以為 finally 沒有執行（使用者回報）；所以輸出面板在 finally 成功時也固定加一筆「finally 完成（N ms）」（失敗、逾時本來就會加）。編輯器的行狀態不做例外。留下的紅 / 灰保留到下次執行、開新檔、開檔，或**編輯文字**為止。行狀態以行號記錄，一旦增刪行就會對到錯的行，所以只要在閒置時改動文字就整個清除（不嘗試跟著文字移動）。執行中編輯器唯讀，不受影響。
 
 **D-034 EditorViewModel 持有 AvalonEdit 的 TextDocument**
 TextDocument 不是視覺元件，放在 ViewModel 可以用 `TextAnchor` 讓斷點跟著插入 / 刪除的文字移動，並在背景以不可變的 snapshot 做即時檢查。斷點行改變時同步給 `IScriptRunService`（執行中也會立即套用到 ExecutionControl）。
@@ -234,7 +235,7 @@ TextDocument 不是視覺元件，放在 ViewModel 可以用 `TextAnchor` 讓斷
 - 色彩分成 `Themes/Colors.Light.xaml` 與 `Themes/Colors.Dark.xaml`（key 必須相同，有測試檢查），放在 `Application.Resources.MergedDictionaries[0]`；樣式（`Theme.xaml`）與畫面一律以 `DynamicResource` 參照，切換時即時更新。
 - WPF 預設的 CheckBox、ScrollBar、ScrollViewer 角落、ToolTip、TabControl 會畫出系統淺色，所以補上自訂樣式；沒有改用 .NET 9+ 的 Fluent `ThemeMode`（仍屬實驗性 API，且會改變既有控制項的尺寸與外觀）。
 - 編輯器（AvalonEdit）不吃 WPF 資源：`EditorPalette` 有淺色 / 深色兩組（背景、行號、選取、行狀態、徽章、波浪線），xshd 的顏色寫成 `$Name$` 佔位，載入時代入該主題的顏色。`ScriptEditor.IsDark` 繫結到 `MainViewModel.IsDarkTheme`。
-- 主題偏好（跟隨系統 / 淺色 / 深色）由 Core 的 `IAppSettingsService` 存到 `%AppData%\ModScript\settings.json`；檔案損毀或無法寫入時使用預設值，不影響程式。
+- 主題偏好（跟隨系統 / 淺色 / 深色）由 Core 的 `IAppSettingsService` 存到 `settings.json`（D-046 起放在執行檔目錄，原本是 `%AppData%\ModScript\`）；檔案損毀或無法寫入時使用預設值，不影響程式。
 - 「跟隨系統」讀取 `HKCU\...\Themes\Personalize\AppsUseLightTheme`，並監聽 `SystemEvents.UserPreferenceChanged`，Windows 切換主題時即時跟著換。
 - 標題列以 `DwmSetWindowAttribute(DWMWA_USE_IMMERSIVE_DARK_MODE)` 切換深色。
 - snapshot 模式加上 `--theme light|dark|system`，且使用暫存的設定檔，不會改到使用者的偏好。
@@ -251,6 +252,7 @@ TextDocument 不是視覺元件，放在 ViewModel 可以用 `TextAnchor` 讓斷
 - `.claude/skills/modscript/SKILL.md` 只是讓 Claude Code 在專案內自動發現的入口，內容指向 `skills/modscript/`；name / description 必須與主 skill 相同（有測試）。
 - `AGENTS.md`（通用 agent 說明）、`CLAUDE.md`（`@AGENTS.md`）、`llms.txt`（索引）。
 - `DocumentationTests`：文件中所有 ` ```mbs ` 範例都要通過靜態檢查且沒有警告；第一行寫 `// expect: MSxxxx` 的錯誤範例必須剛好產生那些錯誤代碼。`DiagnosticCodes`、`RuntimeCodes` 的每個代碼都必須出現在 diagnostics.md；文件中的相對連結必須存在。
+- 實際執行（使用者要求：有格式檢查也要確認可執行）：文件中的範例（`// expect:` 除外）與 `examples/*.mbs` 都用全新的模擬裝置（全部為 0）各跑一次，平行執行；超過 1 秒還沒結束就 Stop（finally 照常執行）。只有 **script 本身的錯誤**算失敗：未被攔截的 `script` / `internal` 類別錯誤（D-044），含 finally 內的。`expect` / `wait` 逾時與 Modbus 錯誤不算（模擬裝置的狀態本來就和範例設想的真實裝置不同）；被 `try` 攔截的也不算（刻意示範）。另有測試確認這個檢查抓得到型別錯誤與 finally 內的錯誤。
 
 ## Formatter
 
@@ -263,3 +265,340 @@ TextDocument 不是視覺元件，放在 ViewModel 可以用 `TextAnchor` 讓斷
 - `FormatResult.LineMap` 記錄原始行 → 新行；GUI 用它把斷點與游標移到對應的行，整份文字以一次取代完成（一次 Ctrl+Z 復原）。執行中不能格式化（編輯器唯讀）。
 - `fmt` 的結束代碼：`--check` 有檔案需要格式化時為 1（與 prettier / black 的慣例一致），語法錯誤 3，參數或檔案錯誤 4。
 - 測試：格式化前後 AST 相同（忽略位置）、冪等、註解完整保留；examples 與文件中的 ` ```mbs ` 範例必須已是格式化後的樣子。
+
+## 錯誤處理
+
+**D-044 `try` / `catch` / `retry`**
+SPEC 第 10 節把 `try { } catch { }` 列為之後的擴充；依使用者要求實作，目的是讓長時間執行的 script 在斷線、逾時後能自己恢復，不必整支結束。
+
+語法：
+
+```
+stmt        : ... | tryStmt | retryStmt ;
+tryStmt     : 'try' block catchClause+ ;
+catchClause : 'catch' (errorKind (',' errorKind)*)? block ;
+errorKind   : ID | 'fail' ;
+retryStmt   : 'retry' ;
+```
+
+- `try`、`catch`、`retry` 成為保留字。既有 script 若用它們當變數名稱，會變成語法錯誤。
+- 每個 `catch` 必須接在前一個區塊的 `}` 後面、同一行（和 `else` 相同）。
+- 不指定類別的 `catch` 攔截所有類別，只能是最後一個。
+
+錯誤類別：所有執行期錯誤（MS3xxx）都可以攔截，並依類別分流，不必記代碼。
+
+| 類別 | 代碼 | 什麼時候發生 |
+|---|---|---|
+| `fail` | MS3001 | 執行到 `fail`（script 自己判定失敗） |
+| `check` | MS3002、MS3003、MS3004 | `expect` 不成立、`wait` 逾時、`while` 逾時：裝置狀態不符預期 |
+| `modbus` | MS3101 | 裝置回 exception response：通訊正常，但裝置拒絕這個請求 |
+| `comm` | MS3102、MS3103、MS3104 | 通訊問題：裝置沒回應、斷線、連不上、尚未連線 |
+| `script` | MS3201–MS3206 | script 本身的錯誤：型別、值範圍、除以 0、位址、寫入唯讀、未宣告變數 |
+| `internal` | MS3999 | interpreter 內部錯誤 |
+
+- 處理斷線用 `catch comm`。不指定類別的 `catch` 也會攔下 `script` 類別；配上 `retry` 時，寫錯的 script 會一直重試同一個錯誤，所以建議都指定類別。
+- MS3301（finally 超時）在結構上無法攔截：它發生時 finally 的取消權杖已經觸發，`catch` 沒有時間可以執行。
+- Stop 不是錯誤，永遠不會進 `catch`；`retry` 也不會讓 Stop 失效。
+- 類別名稱不是保留字，只在 `catch` 後面有意義。新增執行期代碼時，要同時決定它的類別，並更新這張表與 diagnostics.md。
+
+語意：
+
+- `try` 區塊內發生錯誤時，`try` 剩下的陳述句不再執行，由第一個類別相符的 `catch` 處理；處理完從 `try` 陳述句的下一個陳述句繼續。
+- 沒有相符的 `catch` 時，錯誤往外傳：由外層的 `try` 處理；都沒有時 script 失敗，進入 `finally`。
+- `catch` 區塊內發生的錯誤也往外傳，不會被同一個 `try` 的其他 `catch` 攔截。
+- `retry` 只能用在 `catch` 區塊內（含其中巢狀的 `if`、`repeat`），立即結束 `catch`，回到所屬 `try` 區塊的開頭重新執行。
+  - `try` 區塊每次都是新的區塊範圍（D-008）；外層的變數會保留，可以用來計算失敗次數。
+  - `retry` 次數沒有上限；要放棄就在 `catch` 內 `fail`（會往外傳）。
+  - 巢狀 `try` 時，`retry` 回到它所在的 `catch` 所屬的那個 `try`。
+- `break` 可以穿過 `try` / `catch`，跳出外層的迴圈。`retry` 不是迴圈，`catch` 內的 `break` 跳出的是外層的迴圈；沒有外層迴圈時是 MS1107。
+- `try` 可以巢狀，也可以用在 `finally` 內（仍受 5 秒上限）；`finally` 內不可使用 `retry`（MS1111，理由與 `loop` 相同）。
+- `finally` 不變：整支 script 最後執行一次。
+
+錯誤資訊：`catch` 區塊內（含巢狀區塊）有四個唯讀變數。
+
+| 變數 | 型別 | 內容 |
+|---|---|---|
+| `error_kind` | String | 錯誤類別，如 `"comm"` |
+| `error_code` | String | 診斷代碼，如 `"MS3103"` |
+| `error_message` | String | 診斷訊息，與 CLI 顯示的相同 |
+| `error_line` | Int | 發生錯誤的行號 |
+
+- String 新增 `==`、`!=`（只限兩邊都是 String），讓 `if error_code == "MS3103"` 這類判斷可以寫；String 的其他運算仍是 MS3201（D-010）。
+- 在 `catch` 外使用它們 → MS1101（未宣告）。在 `catch` 內用 `let` 指定它們 → MS1114。
+
+連線狀態：
+
+- MS3103（連線錯誤）發生後，interpreter 立即關閉該連線。重新 `connect` 之前的讀寫一律是 MS3104，不會再對壞掉的連線等 timeout。理由：這時 socket / 序列埠已經不能用，留著只會產生難懂的錯誤。
+- 不自動重連。重連的位置與時機要寫在 script 裡，trace 與 GUI 才看得到「何時斷、何時重連」；自動重連會把斷線藏起來。
+- MS3102（逾時）保留連線：逾時不代表連線壞了，RTU 接多個 unit 時，一台沒回應不該連帶斷掉其他台。但下一筆交易前先清空接收緩衝區，避免把遲到的回應當成下一筆的回應。
+- MS3101（例外回應）表示連線正常，不做處理。
+- 拔線通常是 MS3102（逾時），不是 MS3103。`comm` 類別同時涵蓋 MS3102–MS3104，所以拔線、斷線、連不上都由同一個 `catch comm` 處理；把 `connect` 放在 `try` 開頭，每次 `retry` 都會重連。
+- 不提供「是否已連線」的查詢，也不新增 `throw`：
+  - socket 的連線狀態只反映最後一次 I/O 的結果。對方重開機、拔線後，在下一次收發之前它仍然顯示已連線，不能拿來判斷。唯一可靠的檢查是真的送一筆交易，而任何讀寫在壞掉的連線上本來就會丟出 `comm` 類別的錯誤。
+  - `try` 內的 `fail` 可以被攔截（`fail` 類別），所以 `if … { fail "…" }` 就能自己判定失敗並丟出。`expect … else fail "…"` 失敗時仍是 MS3002（`check` 類別），`else fail` 只是把訊息換成自己寫的。
+  - 長時間只有 `delay`、沒有讀寫時，斷線要到下一次讀寫才會發現；需要及早發現時，把長 `delay` 拆短，中間插一個讀取當心跳。
+
+不採用 goto / 標籤：
+
+- `#` 已經是註解（與 `//` 相同），`#標籤` 會改變現有 `# 註解` 的意義，是破壞性變更。另外 ID 只允許英文字母、數字、底線，中文標籤還要改詞法。
+- goto 可以跳進或跳出區塊：跳進 `loop` / `if` / `try` 的中間會遇到未宣告的變數和不存在的迴圈狀態；跳出 `finally` 會破壞「Stop 一定停得下來、finally 一定收尾」的保證。把這些都禁止之後，只剩「跳回所在或外層區塊的某一行」，而這正是 `retry`（回到 `try` 開頭）或外層 `loop` 已經能表達的事。
+- 靜態檢查（MS2002 沒有阻塞的迴圈、MS1101 依原始碼順序判定變數）與 GUI 的迴圈圈數（D-033）都以區塊結構為前提；加入 goto 後，它們都要改成控制流程圖分析。
+
+靜態檢查：
+
+| 代碼 | 嚴重度 | 規則 |
+|---|---|---|
+| MS1111 | Error | （擴充）`finally` 內使用 `retry` |
+| MS1114 | Error | 在 `catch` 內指定 `error_kind`、`error_code`、`error_message`、`error_line` |
+| MS1115 | Error | `catch` 的類別錯誤：未知的類別、同一個 `try` 中重複的類別、不指定類別的 `catch` 不是最後一個 |
+| MS1116 | Error | `retry` 不在 `catch` 區塊內 |
+| MS2004 | Warning | 會重試的 `catch`（含 `retry`，或 `try` 位於迴圈內）裡沒有任何 `delay` 或 `wait`：錯誤若立即發生（例如連線被拒），會變成高速重試 |
+
+事件與顯示：
+
+- 發生錯誤的那一行照常送出 `LineExited(Failed)`。另外新增兩個不可丟棄的事件（D-020）：`ErrorCaught(時間, catch 的位置, 類別, Diagnostic)`、`TryRetried(時間, try 的位置, 第幾次)`。
+- CLI：stderr 印出 `檔名(行,欄): warning MS3103: …（已被第 N 行的 catch 攔截，類別 comm）`，附原始碼行與 `^`；`--trace` 在 catch 行下加上 `CATCH comm MS3103 訊息`，在 try 行下加上 `RETRY #n`。被攔截的錯誤不影響結束代碼。
+- GUI：行狀態沿用 D-033（失敗的行為紅色，下一次成功執行該行就恢復）；`try` 行行尾顯示「重試 N 次」，和迴圈圈數一樣在執行結束時清除；輸出面板加一筆 Warning「已攔截（第 N 行的 catch，類別 comm）：MS3103 …」；編輯器把 `try`、`catch`、`retry` 標成關鍵字。
+- MS3103 的連線關閉在 interpreter 統一處理（任何陳述句以 MS3103 失敗時），所以「回應長度不足」與 TCP 位址無效也會關閉連線。
+- 逾時後清空緩衝區實作在 `NModbusTransport`：逾時（`TimeoutException`，或 TCP 的 `SocketError.TimedOut`）後，下一筆交易前呼叫 `DiscardInBuffer`。測試 `NModbus_AfterTimeout_DiscardsLateResponse` 確認沒有清空時，遲到的回應會造成 transaction id 不符（MS3103）。
+- 測試：`tests/ModScript.Language.Tests/TryCatchTests.cs`（語法、靜態檢查、格式化）、`tests/ModScript.Runtime.Tests/TryCatchTests.cs`（執行期、CLI、NModbus）、`tests/ModScript.Ui.Tests/TryCatchModelTests.cs`。
+
+建議的長時間執行寫法：
+
+```
+let failures = 0
+try {
+    connect tcp "192.168.1.10:502" timeout 2s
+    let failures = 0  // 連上了就把外層的計數歸零（D-008）
+    loop {
+        wait di[0] == ON
+        expect ir[0] < 800
+        coil[0] = ON
+        wait di[0] == OFF
+        coil[0] = OFF
+    }
+} catch comm {
+    let failures = failures + 1
+    log "通訊失敗第 {failures} 次（第 {error_line} 行 {error_code}）：{error_message}"
+    if failures >= 10 {
+        fail "連續 10 次通訊失敗，放棄"
+    }
+    delay 5s
+    retry
+} catch check {
+    log "裝置狀態不符：{error_message}，重新開始"
+    delay 1s
+    retry
+}
+finally {
+    coil[0] = OFF
+}
+```
+
+- 斷線、拔線、連不上 → `catch comm`：記錄、等 5 秒、`retry` 回到 `try` 開頭重連。連續 10 次失敗時 `fail`，這個錯誤往外傳，script 失敗並執行 `finally`。
+- `expect` 不成立 → `catch check`：等 1 秒後從頭再來。
+- 其他類別（例如 `script`）沒有 `catch`，照舊讓 script 失敗。
+- MS1108 依原始碼順序判定，`try` 內的 `connect` 也算，所以不需要在檔案開頭另外 `connect`。從未連上就執行 `finally` 時，其中的寫入是 MS3104，另外回報。
+
+影響範圍：文法、AST、AstBuilder、Analyzer、Interpreter、Formatter（多個 `catch` 子句）、執行事件、CLI 輸出、GUI（行狀態、重試次數、輸出面板）、`skills/modscript/references/`（language、diagnostics）、SPEC 第 9、10 節的「不支援」清單。
+
+## 編輯器自動完成
+
+**D-045 GUI 自動完成**
+SPEC 沒有自動完成；依使用者要求加在 GUI 編輯器。目的：打字時依游標位置列出可以接的關鍵字、變數、型別、錯誤類別等，並附上說明，不必翻文件。
+
+使用者已決定：
+
+- 打字時**自動跳出**，也可以用 Ctrl+Space 手動叫出。
+- **只用 Tab 確認**。Enter 照舊換行（清單開著時按 Enter 會先關掉清單再換行），Esc 關閉。清單沒開時 Tab 照舊是縮排。
+- **不做範本**（snippet）：確認後只插入那個字，不展開成整段。
+
+判斷情境：打字打到一半時 script 通常是語法錯的，不能依賴完整 parse。做法是看游標前面的文字：
+
+- 目前這一行：自己掃描游標前的字元（要能處理還沒關的字串、還沒關的 `{`），判斷游標在哪種位置。
+- 前面的行：用 lexer 切 token（`COMMENT` 在 hidden channel，忽略），以大括號追蹤目前所在的區塊，以及是否在 `catch` 區塊、`finally` 區塊內。
+- 註解內、字串的一般文字內、數字中間（`500▌`、`hr[0].3▌`）、`connect` 的位址字串內不跳出。
+
+情境與候選：
+
+| 游標位置 | 例子 | 候選 |
+|---|---|---|
+| 行首 | `wa▌` | 陳述句關鍵字：`connect unit option let wait delay expect fail log if repeat while loop break try retry`、可寫入的位址空間 `coil hr`（`di` `ir` 唯讀，不列）。`break` 只在迴圈內、`retry` 只在 `catch` 內（不在 `finally` 內）、`finally` 只在最外層且檔案中還沒有 `finally` 時列出；`finally` 內不列 `while` `loop`（MS1111） |
+| `} ` 之後 | `} ▌` | 剛關掉的是 `if` / `else if` 區塊時列 `else`；是 `try` 或 `catch` 區塊時列 `catch` |
+| `connect ` 之後 | `connect ▌` | `tcp`、`rtu` |
+| connect 選項 | `connect rtu "COM3" ▌` | rtu：`baud parity stopbits unit timeout`；tcp：`unit timeout`。已寫過的選項不列。`parity` 後面列 `N E O` |
+| `option ` 之後 | `option ▌` | `byteorder addressing write_mode wait_every` |
+| option 的值 | `option byteorder = ▌` | byteorder：`ABCD CDAB BADC DCBA`（說明附位元組順序）；addressing：`zero_based one_based`；write_mode：`auto fc16` |
+| 位址後的 `:` | `hr[104]:▌` | `u16 i16 u32 i32 f32 f64`（附暫存器數）；只在 `hr`、`ir` 後面 |
+| `catch` 類別 | `} catch ▌`、`} catch comm, ▌` | `fail check modbus comm script internal`，附代碼範圍與說明；同一個 `try` 已用過的類別不列 |
+| `wait` 條件之後 | `wait di[0] == ON ▌` | 還沒寫過的 `every`、`timeout`、`else` |
+| `while` 條件之後 | `while hr[0] < 3 ▌` | `timeout` |
+| `expect` 條件之後 | `expect hr[0] == 1 ▌` | `else` |
+| `else ` 之後（wait / expect） | `… else ▌` | `fail` |
+| `repeat n ` 之後 | `repeat 3 ▌` | `as` |
+| 運算式 | `let a = ▌`、`if ▌`、`hr[0] = ▌`、字串插值 `"{▌` | 看得到的變數、`coil di hr ir`、`ON OFF true false`、`not`；運算元後面列 `and or`（方括號內、`every` / `timeout` 的時間與 `repeat` 次數後面不列） |
+| `catch` 區塊內的運算式 | `log "{err▌` | 再加上 `error_kind error_code error_message error_line` |
+
+變數：往回掃游標前面的 `let 名稱` 與 `repeat … as 名稱`，配合大括號判斷區塊範圍（D-008），已離開區塊的變數不列。同名只列一次。
+
+跳出與篩選：
+
+- 在有候選的位置打出名稱的第一個字元、打 `:`（位址後）、或在 `connect`、`option`、`catch`、`,`（catch 類別）、`=`（option）後面打空白時自動跳出。名稱字元只在單字開頭跳出：單字打到一半按過 Esc，繼續打不會再跳出（要的話按 Ctrl+Space）。
+- 清單開著時打了非名稱字元（空白、運算子…）就關閉，不會插入候選。
+- 一邊打字一邊篩選；比對不分大小寫，插入時用正確的大小寫（`on` → `ON`）。前綴相符的排在前面，其次是包含。沒有任何相符時清單自動關閉。
+- 只剩一個候選而且已經完全打完時不跳出（例如打完 `loop`）。
+- 執行中編輯器唯讀，不跳出。
+
+說明欄：清單旁顯示選中項目的說明。內容寫在 Language 專案的補全模組裡（不在執行時讀 md 檔），文字與 `language.md`、`diagnostics.md` 一致；例如 `comm` 顯示「MS3102–MS3104：沒回應、斷線、連不上、尚未連線」，`CDAB` 顯示「word swap，低字在前（很多 PLC）」。
+
+架構：
+
+- `ModScript.Language/Completion/`：純邏輯，輸入「原始碼 + 游標位置」，輸出「要取代的文字範圍 + 候選（文字、種類、說明）」。不依賴 WPF 與 ANTLR 以外的套件，之後的 Language Server（SPEC 第 10 節）可以沿用。
+- `ModScript.Ui`：`ScriptEditor` 監聽 `TextArea.TextEntering` / `TextEntered` / caret 移動，把候選放進 AvalonEdit 的 `CompletionWindow`（子類別 `ScriptCompletionWindow`，在 `Editor/CompletionSupport.cs`）。篩選與排序由 `ScriptCompletion` 負責，關掉 AvalonEdit 自己的篩選，兩邊的規則才會一致。種類用靠右的灰色文字標籤區分（關鍵字、變數、位址、型別、錯誤類別、選項、常數）。
+- Enter：`ScriptCompletionWindow.OnKeyDown` 收到 Enter 時關掉清單、不標成 Handled，編輯器照常換行（含自動縮排）。
+- 深色模式：不新增色彩 key。視窗背景與框線用 `PanelBack` / `PanelBorder`，項目用 `Theme.xaml` 的 `PlainItem`（選取色 `ListSelected`），都以 resource reference 設定（D-040）。沒有套用 `PlainList`：它設定的 `VirtualizationMode` 在清單量測後不能再改，主題資源較晚生效時會丟例外（測試抓到）。說明以 ToolTip 顯示，沿用主題的 ToolTip 樣式。
+
+測試：
+
+- Language：表格式測試，每一列是「含游標標記的原始碼 → 預期的候選」，涵蓋上表每種情境、區塊範圍、語法錯誤中的檔案、不該跳出的位置。
+- 一致性：文法的每個關鍵字都必須出現在某個情境的候選中；每個錯誤類別、option key / 值都必須有說明。避免之後改了語言卻忘了補全。
+- GUI（STA）：打字會開出清單、Tab 插入、Enter 換行並關閉清單、執行中不跳出、深色模式下清單的背景色來自主題。
+- 檔案：`tests/ModScript.Language.Tests/CompletionTests.cs`、`tests/ModScript.Ui.Tests/CompletionUiTests.cs`。
+
+不做：範本、行內灰字建議、依使用頻率排序、hover 說明、函式簽章提示。
+
+## 執行紀錄
+
+**D-046 log 寫入檔案；設定檔放在執行檔旁**
+GUI 的輸出面板只存在記憶體（最多 10,000 筆，關閉就沒了），CLI 只印到 stdout；用 `try` / `retry` 長時間監看時無法事後查紀錄。依使用者要求，執行時把紀錄寫進檔案。
+
+由 GUI / CLI 寫檔，**不新增語法**：路徑寫在 script 裡會跟著檔案搬到別台電腦，語言也不必處理檔案 I/O；同一支 script 不改就能決定要不要寫、寫到哪裡。
+
+內容：每次執行一個檔，一行一筆，絕對時間 + 等級 + 行號（`RunLogFormatter`）。
+
+```
+2026-11-25 14:15:11.000  INFO   開始執行 showcase（模擬裝置）
+2026-11-25 14:15:11.237  LOG    L27  陣列 [1, 2, 3, 4]，f32 3.14 …
+2026-11-25 14:15:12.410  WARN   L76  已攔截（第 78 行的 catch，類別 check）：MS3002 急停未解除
+2026-11-25 14:15:15.902  ERROR  L65  失敗（4.902 s）：MS3002 設定值沒有寫進去
+2026-11-25 14:15:15.909  INFO   finally 完成（7 ms）
+```
+
+- 預設寫入：`log` 訊息、開始 / 結束（附總時間；超過 1 小時寫成 `h:mm:ss`）、被攔截的錯誤（D-044）、失敗原因、finally 結果，和 GUI 輸出面板相同。
+- 「含封包」（GUI）/ `--log-trace`（CLI）：另外寫 `TRACE` 行：`TX` / `RX`、`WAIT #n`、`RETRY #n`。預設不寫（`wait` 輪詢一天會有幾十萬筆）。
+- 事件佇列滿了只會丟封包與輪詢事件（D-020），`LogEmitted` 不會被丟；GUI 在讀事件的背景迴圈寫檔（原始事件，不經 30 Hz 批次），所以檔案是完整的，不受 GUI 的 10,000 筆上限影響。
+- 訊息內的換行：續行縮排對齊訊息開頭。UTF-8（無 BOM），換行 CRLF。
+
+位置（使用者決定：**不依賴 Windows 環境變數**）：
+
+- log：**執行檔所在目錄下的 `logs\`**（`AppContext.BaseDirectory`）。檔名 `<script 名稱>_<yyyyMMdd-HHmmss>.log`，未存檔的新 script 用 `untitled`，檔名不合法的字元換成 `_`，同一秒已有檔案時加 `_2`、`_3`。
+- 設定檔 `settings.json` 也改放在執行檔目錄（原本在 `%AppData%\ModScript\`，見 D-040）。舊位置的設定不搬移，第一次執行新版時偏好回到預設值。
+- 執行檔放在沒有寫入權限的位置（例如 `C:\Program Files`）時：log 照「寫檔失敗」處理；設定檔照 D-040 的規則（寫不進去不影響程式，只是偏好不會被記住）。
+- 用 `dotnet run` 開發時，執行檔目錄是 `bin\Debug\…`，log 與設定檔都在那裡（`bin\` 不提交）。
+
+分檔與保留：
+
+- 超過 **10 MB** 或跨過午夜就換新檔（NLog `ArchiveAboveSize`、`ArchiveEvery = Day`），新檔是同名加序號（例如 `x_20261125-141511_01.log`）。
+- 保留 **30 天**：每次開始執行時刪除資料夾中最後修改超過 30 天的 log 檔（`RunLogWriter.DeleteExpired`）。NLog 的 `MaxArchiveDays` 只管同一個檔名分出來的檔，涵蓋不了「每次執行一個檔名」，所以自己清。**只刪符合 ModScript 檔名規則**（`名稱_yyyyMMdd-HHmmss[_n].log`）的檔，資料夾裡其他 `.log` 不動；有測試確認 NLog 分出來的檔名也符合這個規則。
+
+實作（`src/ModScript.Runtime/Logging/`）：
+
+- 使用 **NLog 6**（使用者指定）：分檔、檔案開著時的寫入與 flush 用現成的功能。NLog 的參考加在 `ModScript.Runtime`（沒有另開專案），GUI 與 CLI 共用同一套格式與設定。
+- 每次執行一個獨立的 `LogFactory`，以程式碼設定（不用 `NLog.config`、不用全域 `LogManager`）：GUI、CLI、並行的測試互不影響，使用者不需要編輯設定檔。
+- 每筆 flush（`AutoFlush`、`KeepFileOpen`），程式當掉或斷電時最後幾筆不會遺失。寫入用沒有參數的 `LogEventInfo`，訊息裡的 `{}` 不會被 NLog 當成 message template。
+- 寫檔失敗：NLog 會吞掉寫檔例外（script 不受影響），所以 `RunLogWriter.Create` 先建立資料夾並試寫，寫不進去就丟 `IOException`（訊息含路徑），由 GUI / CLI 提醒。執行中途才發生的錯誤（例如磁碟滿）由 NLog 吞掉，不另外提醒。
+
+GUI：
+
+- 工具列「寫入 log」（預設勾選）、「含封包」（只在閒置且有寫 log 時可以改）、「log 資料夾」按鈕（在檔案總管開啟，資料夾不存在就先建立）。前兩個選擇記在 `settings.json`。
+- 開始執行時輸出面板顯示「log 檔：路徑」；寫不進去時顯示一筆 Warning（原因、script 照常執行、建議把程式放到可以寫入的資料夾或取消勾選），每次執行只提醒一次。
+- 輸出面板加「匯出」：把目前畫面上的內容存成檔案（時間、行號、訊息，CRLF）。
+- snapshot 模式（D-038）不寫 log。
+
+CLI（`modscript run`）：
+
+- `--log`：寫到執行檔目錄下的 `logs\`；`--log=<檔案或資料夾>` 指定位置（以 `.log` 結尾視為檔案，會附加在後面、仍會分檔；否則視為資料夾）；`--log-trace` 含封包（隱含 `--log`）。不加就不寫（stdout 本來就能導到檔案）。
+- 用 `--log=路徑` 而不是 `--log 路徑`：`run` 的 script 路徑也是位置參數，分開寫會分不出哪個是 log 路徑。
+- stderr 顯示「（log 寫入 路徑）」。寫不進去時不執行，結束代碼 4（D-027）；`check` 用 `--log`、`--log=` 沒有路徑也是 4。
+
+測試：
+
+- `tests/ModScript.Runtime.Tests/RunLogTests.cs`：每種事件的格式、多行訊息、檔名與同秒不覆蓋、UTF-8 無 BOM 與 CRLF、`{}` 原樣寫出、指定檔案時附加、超過大小分檔且每一行都在、舊檔清理只刪過期的 ModScript 檔、寫不進去丟 `IOException`、CLI 的 `--log=` / `--log-trace` / 結束代碼 4。
+- `tests/ModScript.Ui.Tests/RunLogUiTests.cs`：run service 寫檔與回報路徑、寫不進去照常執行、設定讀入與保存（讀入時不回寫）、輸出面板顯示 log 檔、匯出、開啟資料夾、關閉時不產生檔案、設定檔位置與舊設定檔的預設值。
+
+不做：寫入 Windows 事件記錄、遠端 log 伺服器、JSON 格式（之後有需要再加 NLog 的 JSON layout）。
+
+## 字串
+
+**D-047 `:ascii` 型別：暫存器讀寫成 ASCII 字串**
+目前暫存器只能讀成數值；裝置的型號、序號、配方名稱這類 ASCII 文字只能用 `hr[a..b] == [0x4142, …]` 比對原始值，`log` 也只能印出十進位數字。依使用者要求新增型別，把一段暫存器當成 ASCII 字串讀寫。
+
+命名用 `:ascii` 而不是 `:str`（使用者決定）：
+
+- 現有的 `u16`、`i16`、`f32` 描述的是**暫存器裡的編碼**，不是讀出來的值型別（`u16` 與 `i16` 讀出來都是 Int）。`ascii` 說的是「每個位元組是一個 ASCII 字元」，與現有命名一致；`str` 只說「讀出來是字串」，沒說位元組怎麼換成字。
+- `:str` 容易讓人以為能讀中文（Big5 / UTF-8），實際上只處理 ASCII。之後真的要支援其他編碼，就新增 `:utf8`、`:big5` 這類型別，和 `u16` / `i16` 並列。
+
+語法與語意：
+
+```
+let model = hr[100..104]:ascii      // 5 個暫存器，最多 10 個字元
+let tag = ir[20]:ascii               // 單一暫存器：2 個字元
+log "型號 {model}"
+if model == "ABC12" {
+    log "符合"
+}
+hr[200..204]:ascii = "OK"            // 不足的部分補 0x00
+```
+
+- 只能用在 `hr`、`ir`（`coil` / `di` 是 MS1103）；不能和 `.bit` 並用（MS1113）。
+- 每個暫存器 2 個字元，範圍長度沒有倍數限制（不受 MS1106 影響）；讀寫上限與一般暫存器相同（讀 125、寫 123 個暫存器，MS1105）。
+- 讀出來是 **String**（不是陣列）；字串仍然只能用在 `log`、`fail`、`connect`、插值與 `==` / `!=`（D-010、D-044），比對區分大小寫。
+- 新增 `DataType.Ascii`。讀取快取的鍵已含型別（D-015），`hr[0..4]:ascii` 與 `hr[0..4]` 會各自讀一次。
+
+位元組順序：新增 `option ascii_order = AB | BA`。
+
+- `AB`（預設）：每個暫存器的高位元組是第一個字元（`"AB"` 存成 `0x4142`），這是 Modbus 的大端序、也是最常見的做法。
+- `BA`：低位元組在前（`"AB"` 存成 `0x4241`），部分 PLC 這樣存。
+- 和 `option byteorder`（32 / 64 位元數值的字組順序）分開：兩者管的是不同的東西，混用會讓人搞不清楚 `CDAB` 對字串是什麼意思。
+
+讀取：
+
+- 依 `ascii_order` 把位元組串起來，遇到第一個 `0x00` 就結束（後面的內容忽略），再去掉尾端的空白。很多裝置用 `0x00` 或空白補滿固定長度，這樣 `model == "ABC12"` 不必管補位。
+- 前面的空白保留；中間的空白保留。
+- 不可列印的位元組（`0x01`–`0x1F`、`0x7F`–`0xFF`）顯示成 `\xNN`（例如 `\x9A`），不靜默換成 `?`：使用者才看得出是編碼不對（例如其實是 Big5 中文）。
+
+寫入：
+
+- 值必須是 String，否則 MS3201。
+- 只接受可列印的 ASCII（`0x20`–`0x7E`），其他字元（中文、`\n`）是 MS3202，不轉換、不略過。
+- 比範圍長是 MS3202（**不截斷**，和寫入數值超出範圍的規則一致）；比範圍短時，後面補 `0x00`；奇數長度時最後一個位元組補 `0x00`。
+- 功能碼照 `write_mode`：單一暫存器在 `auto` 時用 FC06，其他用 FC16。
+
+靜態檢查：
+
+- `:ascii` 用在 `coil` / `di` → MS1103；和 `.bit` 並用 → MS1113（擴充既有代碼的說明，不新增代碼）。
+- 型別推論：`hr[a..b]:ascii` 是 String，所以 `let s = hr[0..4]:ascii` 之後 `s + 1` 這類運算在執行期是 MS3201（D-010 的 String 限制本來就沒有靜態檢查）。
+- `option ascii_order` 的值不是 `AB` / `BA` → MS1110。
+
+連帶修改：
+
+- 自動完成（D-045）：型別候選加上 `ascii`，option 候選加上 `ascii_order` 與 `AB` / `BA`；一致性測試會要求文法裡的新關鍵字都有說明。
+- 語法高亮：`ascii` 加進型別的顏色。
+- 文件：language.md（型別、option、字串）、diagnostics.md（MS1103 / MS1113 / MS3202 的說明）、cookbook 加一段「讀取型號字串並比對」。
+
+測試：
+
+- 讀取：`AB` / `BA`、遇到 `0x00` 結束、去掉尾端空白、單一暫存器、不可列印位元組變成 `\xNN`、插值與 `==`。
+- 寫入：補 `0x00`、奇數長度、太長 MS3202、非 ASCII MS3202、非字串 MS3201、FC06 / FC16 的選擇。
+- 靜態檢查：`coil[0..3]:ascii`、`hr[0].1:ascii`、`option ascii_order = CD`。
+- 讀快取：同一陳述句中 `hr[0..1]` 與 `hr[0..1]:ascii` 各讀一次。
+
+使用者已確認：預設 `AB`、讀取時「遇 `0x00` 結束 + 去尾端空白」、寫入太長時報錯不截斷、不可列印位元組顯示成 `\xNN`。
+
+實作備註：
+
+- `ascii` 成為保留字（文法的 `dtype` 多一個選項），`let ascii = 1` 是語法錯誤。
+- 編碼在 `RegisterCodec.DecodeAscii` / `EncodeAscii`；`ReadKey` 的型別不同，所以同一陳述句中 `hr[0..1]` 與 `hr[0..1]:ascii` 各讀一次，兩次 `:ascii` 共用一次。
+- 測試：`tests/ModScript.Runtime.Tests/AsciiTests.cs`（編解碼、讀寫、順序、功能碼、錯誤、快取）、`tests/ModScript.Language.Tests/AsciiLanguageTests.cs`（語法、靜態檢查、格式化）；自動完成的型別與 option 候選測試同步更新。
+
+不做：其他編碼（Big5、UTF-8）、字串串接 / 長度 / 子字串、`:ascii` 的陣列（多個字串）。

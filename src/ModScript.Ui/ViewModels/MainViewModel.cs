@@ -7,6 +7,7 @@ using System.Reactive.Linq;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using ModScript.Runtime;
+using ModScript.Runtime.Logging;
 using ModScript.Ui.Core.Models;
 using ModScript.Ui.Core.Services;
 using ModScript.Ui.Infrastructure;
@@ -51,6 +52,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly IScriptFileService _files;
     private readonly IDialogService _dialogs;
     private readonly IThemeService _theme;
+    private readonly IAppSettingsService _settings;
+    private readonly bool _settingsLoaded;
     private readonly AppSchedulers _schedulers;
     private readonly CompositeDisposable _subscriptions = new();
     private readonly Stopwatch _clock = new();
@@ -67,8 +70,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         PacketsViewModel packets,
         OutputViewModel output,
         ProblemsViewModel problems,
-        IThemeService theme)
+        IThemeService theme,
+        IAppSettingsService settings)
     {
+        _settings = settings;
+        WriteLogFile = settings.Current.WriteLogFile;
+        LogIncludesPackets = settings.Current.LogIncludesPackets;
+        _settingsLoaded = true;
         _theme = theme;
         _theme.Changed += (_, _) => OnPropertyChanged(string.Empty);   // IsDarkTheme / ThemeLabel / ThemeIcon
         _run = run;
@@ -152,7 +160,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public ReactiveCommand<Unit, Unit> StopCommand { get; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsIdle), nameof(StateText))]
+    [NotifyPropertyChangedFor(nameof(IsIdle), nameof(StateText), nameof(CanChangeLogPackets))]
     [NotifyCanExecuteChangedFor(nameof(NewCommand), nameof(OpenCommand), nameof(FormatCommand))]
     private RunState _runState;
 
@@ -167,6 +175,31 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>使用記憶體內的模擬裝置（FakeTransport）取代真實連線。</summary>
     [ObservableProperty]
     private bool _useSimulator;
+
+    /// <summary>執行時寫入 log 檔（D-046），選擇記在 settings.json。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanChangeLogPackets))]
+    private bool _writeLogFile;
+
+    /// <summary>「含封包」只在閒置且有寫 log 時可以改。</summary>
+    public bool CanChangeLogPackets => IsIdle && WriteLogFile;
+
+    /// <summary>log 檔包含封包與 wait 輪詢。</summary>
+    [ObservableProperty]
+    private bool _logIncludesPackets;
+
+    partial void OnWriteLogFileChanged(bool value)
+    {
+        if (_settingsLoaded) _settings.Update(s => s with { WriteLogFile = value });
+    }
+
+    partial void OnLogIncludesPacketsChanged(bool value)
+    {
+        if (_settingsLoaded) _settings.Update(s => s with { LogIncludesPackets = value });
+    }
+
+    /// <summary>log 檔的資料夾（執行檔目錄下的 logs\；測試可替換）。</summary>
+    internal string LogDirectory { get; set; } = RunLogSettings.DefaultDirectory;
 
     [ObservableProperty]
     private string _statusText = "就緒";
@@ -209,11 +242,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var lines = Editor.SnapshotLines();
         _lineText = l => l >= 1 && l <= lines.Length ? StripComment(lines[l - 1]).Trim() : "";
         Packets.Log.LineText = _lineText;
+        var log = WriteLogFile
+            ? new RunLogRequest(new RunLogSettings { Path = LogDirectory, Trace = LogIncludesPackets },
+                FilePath is null ? "untitled" : Path.GetFileNameWithoutExtension(FilePath))
+            : null;
         var result = _run.Start(new RunRequest(
             Editor.Document.Text,
             startPaused,
             Editor.BreakpointLines,
-            UseSimulator ? TransportMode.Simulated : TransportMode.Device));
+            UseSimulator ? TransportMode.Simulated : TransportMode.Device,
+            log));
 
         if (!result.Started)
         {
@@ -231,6 +269,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Editor.Tracker.Reset(result.Compilation.Script);
         Packets.Clear();
         SelectedBottomTab = 0;
+        if (result.LogFile is { } logFile)
+            Output.Log.Add(OutputKind.Info, $"log 檔：{logFile}");
+        else if (result.LogError is { } logError)
+            Output.Log.Add(OutputKind.Warning, $"{logError}。這次執行不寫 log 檔（script 照常執行）；請把程式放到可以寫入的資料夾，或取消勾選「寫入 log」");
         _lastResult = null;
         _finishMessage = null;
         _clock.Restart();
@@ -336,6 +378,40 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             else if (c == '#' || (c == '/' && i + 1 < line.Length && line[i + 1] == '/')) return line[..i];
         }
         return line;
+    }
+
+    // ───────────── log 檔與匯出（D-046） ─────────────
+
+    [RelayCommand]
+    private void OpenLogFolder()
+    {
+        try
+        {
+            Directory.CreateDirectory(LogDirectory);
+            _dialogs.OpenFolder(LogDirectory);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _dialogs.ShowError($"無法開啟 log 資料夾 {LogDirectory}：{ex.Message}");
+        }
+    }
+
+    /// <summary>把輸出面板目前的內容存成檔案。</summary>
+    [RelayCommand]
+    private async Task ExportOutputAsync()
+    {
+        var name = $"{Path.GetFileNameWithoutExtension(DocumentName)}_輸出_{DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)}.log";
+        var path = _dialogs.PickExportFile(name);
+        if (path is null) return;
+        try
+        {
+            await File.WriteAllTextAsync(path, Output.Log.ToText(), new System.Text.UTF8Encoding(false));
+            StatusText = $"已匯出 {path}";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _dialogs.ShowError($"無法匯出到 {path}：{ex.Message}");
+        }
     }
 
     // ───────────── 格式化 ─────────────

@@ -83,7 +83,9 @@ internal sealed class AstBuilder
                 SpanOf(c)),
             P.LoopStmtContext c => new LoopStmt(BuildBlock(c.block()), SpanOf(c)),
             P.BreakStmtContext c => new BreakStmt(SpanOf(c)),
-            _ => throw new InvalidOperationException($"未處理的陳述句 {child.GetType().Name}"),
+            P.TryStmtContext c => BuildTry(c),
+            P.RetryStmtContext c => new RetryStmt(SpanOf(c)),
+            _ =>throw new InvalidOperationException($"未處理的陳述句 {child.GetType().Name}"),
         };
     }
 
@@ -151,6 +153,15 @@ internal sealed class AstBuilder
         return new IfStmt(branches, elseBlock, SpanOf(c));
     }
 
+    private TryStmt BuildTry(P.TryStmtContext c)
+    {
+        var catches = c.catchClause().Select(cc => new CatchClause(
+            cc.errorKind().Select(k => new CatchKindRef(k.GetText(), AstExtensions.ParseErrorKind(k.GetText()), SpanOf(k))).ToList(),
+            BuildBlock(cc.block()),
+            SpanOf(cc))).ToList();
+        return new TryStmt(BuildBlock(c.block()), catches, SpanOf(c));
+    }
+
     // ───────────── expressions ─────────────
 
     public Expr BuildExpr(P.ExprContext ctx)
@@ -209,7 +220,7 @@ internal sealed class AstBuilder
             ? d.GetText() switch
             {
                 "u16" => DataType.U16, "i16" => DataType.I16, "u32" => DataType.U32,
-                "i32" => DataType.I32, "f32" => DataType.F32, _ => DataType.F64,
+                "i32" => DataType.I32, "f32" => DataType.F32, "ascii" => DataType.Ascii, _ => DataType.F64,
             }
             : null;
         return new RegRef(space, index, end, bit, bitSpan, type, SpanOf(c));

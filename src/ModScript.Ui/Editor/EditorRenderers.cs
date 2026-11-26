@@ -143,7 +143,7 @@ internal sealed class EditorPalette
 
 /// <summary>
 /// 行背景：執行中 / 等待 / 完成 / 失敗 / 停止；暫停行加藍色底與左側色條；
-/// 迴圈行在行尾顯示「第 N 圈」，wait 行顯示輪詢次數與最後值。
+/// 迴圈行在行尾顯示「第 N 圈」，重試過的 try 行顯示「重試 N 次」，wait 行顯示輪詢次數與最後值。
 /// </summary>
 internal sealed class LineStateRenderer(EditorViewModel vm, Func<EditorPalette> palette) : IBackgroundRenderer
 {
@@ -175,6 +175,7 @@ internal sealed class LineStateRenderer(EditorViewModel vm, Func<EditorPalette> 
             string? badge = null;
             Brush fill = palette().BadgeFill, fg = palette().BadgeText;
             if (t.LoopCountOf(line) is { } n) badge = $"第 {n} 圈";
+            if (t.RetryCountOf(line) is { } r) badge = $"重試 {r} 次";
             if (t.StatusOf(line) == LineStatus.Waiting && t.WaitOf(line) is { } w)
             {
                 badge = $"等待中 #{w.PollCount}，最後值 {w.LastValue}";

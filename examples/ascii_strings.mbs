@@ -1,0 +1,47 @@
+// ASCII 字串（:ascii）：每個暫存器放 2 個字元，範圍讀成一個字串
+//   modscript run examples/ascii_strings.mbs --sim --trace
+connect tcp "127.0.0.1"
+
+// 寫入：不足的部分補 0x00；奇數長度時最後一個位元組也補 0x00
+hr[100..104]:ascii = "ABC12"
+// 0x4142 0x4331 0x3200 0 0（插值只會印十進位：16706 17201 12800 0 0）
+log "原始值 {hr[100..104]}"
+
+// 讀取：遇到第一個 0x00 就結束
+let model = hr[100..104]:ascii
+log "型號 [{model}]"
+expect model == "ABC12" else fail "型號不符：{model}"
+
+// 很多裝置用空白補滿固定長度：讀取時會去掉尾端空白
+hr[110..113]:ascii = "OK      "
+log "原始值 {hr[110..113]}，讀成 [{hr[110..113]:ascii}]"
+expect hr[110..113]:ascii == "OK"
+
+// 單一暫存器：2 個字元
+hr[120]:ascii = "Hi"
+// 0x4869 = 18537
+log "hr[120] = {hr[120]}，讀成 {hr[120]:ascii}"
+
+// 位元組順序：有些 PLC 把低位元組當成第一個字元
+option ascii_order = BA
+log "用 BA 讀同一組暫存器：[{hr[100..104]:ascii}]"
+hr[130..132]:ascii = "ABC12"
+// 0x4241 0x3143 0x0032 = 16961 12611 50
+log "用 BA 寫入的原始值 {hr[130..132]}"
+option ascii_order = AB
+
+// 不可列印的位元組（例如 Big5 中文）顯示成 \xNN，看得出不是 ASCII
+hr[140..141] = [0xA4A4, 0xA4E5]
+log "非 ASCII：{hr[140..141]:ascii}"
+
+// 寫入失敗的情況：太長、含非 ASCII 字元（不截斷、不寫入）；用 try 接住示範
+try {
+    hr[150]:ascii = "ABC"
+} catch script {
+    log "{error_code}：{error_message}"
+}
+try {
+    hr[150..151]:ascii = "溫度"
+} catch script {
+    log "{error_code}：{error_message}"
+}

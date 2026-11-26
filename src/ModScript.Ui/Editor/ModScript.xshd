@@ -29,6 +29,7 @@
       <Word>fail</Word><Word>delay</Word><Word>expect</Word><Word>log</Word><Word>if</Word>
       <Word>repeat</Word><Word>as</Word><Word>while</Word><Word>loop</Word><Word>break</Word>
       <Word>finally</Word><Word>not</Word><Word>and</Word><Word>or</Word>
+      <Word>try</Word><Word>catch</Word><Word>retry</Word>
     </Keywords>
 
     <Keywords color="Space">
@@ -36,7 +37,7 @@
     </Keywords>
 
     <Keywords color="Type">
-      <Word>u16</Word><Word>i16</Word><Word>u32</Word><Word>i32</Word><Word>f32</Word><Word>f64</Word>
+      <Word>u16</Word><Word>i16</Word><Word>u32</Word><Word>i32</Word><Word>f32</Word><Word>f64</Word><Word>ascii</Word>
     </Keywords>
 
     <Keywords color="Constant">

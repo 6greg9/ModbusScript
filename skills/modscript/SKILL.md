@@ -108,4 +108,4 @@ finally { }                  最後、只能一個；不可用 loop/while/無 ti
 
 ## 不支援
 
-自訂函式、import、try/catch、重試、多條同時連線、字串變數、陣列索引、格式字串（`{x:X4}`）。需要時告訴使用者，並用 `repeat`、多個 `let`、`wait`（取代重試）等方式改寫。
+自訂函式、import、goto / 標籤、自動重試 / 自動重連、多條同時連線、字串運算（串接、長度、子字串、與數字互轉；字串變數本身可以用）、陣列索引、格式字串（`{x:X4}`）。需要時告訴使用者，並用 `repeat`、多個 `let`、`wait` 等方式改寫；斷線後要繼續跑，用 `try` / `catch comm` + `delay` + `retry`，並把 `connect` 放在 `try` 開頭（見 language.md 第 8 節）。

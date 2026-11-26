@@ -1,0 +1,146 @@
+// ModScript 功能展示：涵蓋目前所有語法，可以直接用模擬裝置跑
+//   modscript run examples/showcase.mbs --sim --trace
+// 模擬裝置的位址初始為 0 / OFF，寫入會保留；di / ir 是唯讀，永遠是 0 / OFF。
+
+// ── 1. 連線放在 try 開頭：斷線時由最下面的 catch comm 重連 ──
+let failures = 0
+let name = "my_Name"
+try {
+    connect tcp "192.168.1.87:502" unit 1 timeout 2s
+    let failures = 0                // 連上了就把外層的失敗計數歸零
+    option byteorder = CDAB         // 32 位元值低字在前（很多 PLC 是這樣）
+    option wait_every = 50ms
+
+    // ── 2. 寫入各種型別 ──
+    coil[0] = ON
+    coil[10..13] = [ON, OFF, ON, OFF]
+    hr[100] = 1234
+    hr[101]:i16 = -2
+    hr[102]:u32 = 0x00012345
+    hr[104]:f32 = 3.14
+    hr[110..113] = [1, 2, 3, 4]
+    hr[120].3 = ON                  // read-modify-write：只改 bit 3
+
+    // ── 3. 讀取、運算與字串插值 ──
+    let raw = hr[110..113]
+    let temp = hr[104]:f32
+    let flags = hr[120]
+    log "陣列 {raw}，f32 {temp}，i16 {hr[101]:i16}，u32 {hr[102]:u32}"
+    log "bit 3 = {hr[120].3}，flags = {flags}，遮罩 {flags & 0x0F}，左移 {flags << 4}"
+    log "整數除法 {7 / 2}，浮點除法 {7 / 2.0}，時間運算 {500ms * 3}"
+    log "布林運算 {hr[100] > 1000 and not coil[11]}，coil 範圍 {coil[10..13]}"
+
+    // ── 4. 條件與迴圈 ──
+    if temp > 100 {
+        log "過熱"
+    } else if temp > 3 {
+        log "溫度正常（{temp}）"
+    } else {
+        log "溫度偏低"
+    }
+
+    repeat 3 as i {
+        hr[200 + i] = (i + 1) * 10
+    }
+    log "repeat 寫入 {hr[200..202]}"
+
+    let n = 0
+    while hr[210] < 3 timeout 2s {
+        hr[210] = hr[210] + 1
+        let n = n + 1
+    }
+    log "while 跑了 {n} 次"
+
+    loop {
+        delay 10ms
+    }
+
+    loop {
+        hr[211] = hr[211] + 2
+        if hr[211] >= 6 {
+            break
+        }
+        delay 10ms
+    }
+    log "loop 用 break 結束，hr[211] = {hr[211]}"
+
+    // ── 5. wait / expect / delay ──
+    hr[300] = 1
+    wait hr[300] == 1 every 20ms timeout 1s else fail "hr[300] 沒有變成 1"
+    expect hr[100] == 1234 else fail "設定值沒有寫進去"
+    delay 100ms
+
+    // ── 6. 同一條連線上的多台裝置：切換 unit ──
+    unit 2
+    hr[500] = 22
+    unit 1
+
+    // ── 7. 錯誤處理 ──
+    // 7-1 依類別攔截，處理完從 try 的下一行繼續
+    try {
+        expect di[0] == ON else fail "急停未解除"
+        log "不會執行到這行"
+    } catch check {
+        log "攔截 {error_kind} {error_code}（第 {error_line} 行）：{error_message}"
+    }
+
+    // 7-2 wait 逾時也屬於 check 類別
+    try {
+        wait di[1] == ON every 50ms timeout 200ms
+    } catch check {
+        log "等不到 di[1]：{error_code}"
+    }
+
+    // 7-3 retry：模擬裝置第 3 次才就緒
+    try {
+        hr[400] = hr[400] + 1
+        if hr[400] < 3 {
+            fail "裝置尚未就緒（第 {hr[400]} 次）"
+        }
+        log "第 {hr[400]} 次就緒"
+    } catch fail {
+        log "{error_message}，100ms 後重試"
+        delay 100ms
+        retry
+    }
+
+    // 7-4 多個 catch 依序比對，最後不寫類別的 catch 接住剩下的
+    try {
+        let bad = ON + 1            // 布林不能做算術：執行期 MS3201（script 類別）
+        log "{bad}"
+    } catch check, fail {
+        log "不會進來"
+    } catch {
+        if error_kind == "script" {
+            log "script 錯誤 {error_code}：{error_message}"
+        }
+    }
+
+    // 7-5 巢狀 try：內層沒有相符的 catch，錯誤往外層傳
+    try {
+        try {
+            fail "內層丟出的錯誤"
+        } catch comm {
+            log "不會進來"
+        }
+    } catch fail {
+        log "外層接到：{error_message}"
+    }
+
+    log "展示完成"
+} catch comm {
+    // ── 8. 斷線、逾時、連不上（接真實裝置時才會發生）：等 2 秒後從頭重連 ──
+    let failures = failures + 1
+    log "通訊失敗第 {failures} 次（{error_code}）：{error_message}"
+    if failures >= 5 {
+        fail "連續 5 次通訊失敗，放棄"
+    }
+    delay 2s
+    retry
+}
+
+// ── 9. finally：不論完成、失敗或按停止都會執行，把裝置恢復到安全狀態 ──
+finally {
+    coil[0] = OFF
+    log "finally：coil[0] 已關閉"
+}

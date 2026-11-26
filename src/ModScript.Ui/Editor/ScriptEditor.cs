@@ -1,18 +1,20 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using System.Xml;
 using ICSharpCode.AvalonEdit;
 using ICSharpCode.AvalonEdit.Highlighting;
 using ICSharpCode.AvalonEdit.Highlighting.Xshd;
+using ModScript.Language.Completion;
 using ModScript.Ui.ViewModels;
 
 namespace ModScript.Ui.Editor;
 
 /// <summary>
-/// AvalonEdit 包裝：語法高亮、斷點 margin、行狀態與錯誤底線。
+/// AvalonEdit 包裝：語法高亮、斷點 margin、行狀態與錯誤底線、自動完成。
 /// 重繪由 <see cref="EditorViewModel.VisualsChanged"/> 驅動（每個事件批次一次，約 30 Hz）。
 /// </summary>
 public sealed class ScriptEditor : ContentControl
@@ -50,9 +52,77 @@ public sealed class ScriptEditor : ContentControl
         Editor.Options.HighlightCurrentLine = true;
         Editor.TextArea.TextView.CurrentLineBorder = new Pen(Brushes.Transparent, 0);
         Editor.TextArea.SelectionBorder = null;
-        Editor.TextArea.Caret.PositionChanged += (_, _) => CaretMoved?.Invoke(this, EventArgs.Empty);
+        Editor.TextArea.Caret.PositionChanged += (_, _) =>
+        {
+            CaretMoved?.Invoke(this, EventArgs.Empty);
+            RefreshCompletion();
+        };
+        Editor.TextArea.TextEntering += OnTextEntering;
+        Editor.TextArea.TextEntered += OnTextEntered;
+        Editor.TextArea.PreviewKeyDown += OnPreviewKeyDown;
         ApplyPalette(EditorPalette.Light);
         Content = Editor;
+    }
+
+    // ───────────── 自動完成（D-045） ─────────────
+
+    private ScriptCompletionWindow? _completion;
+    private bool _completionExplicit;
+
+    /// <summary>目前開著的補全清單（測試用）。</summary>
+    internal ScriptCompletionWindow? CompletionPopup => _completion;
+
+    private void OnTextEntering(object sender, TextCompositionEventArgs e)
+    {
+        // 清單開著時打了非名稱字元（空白、運算子…）：關掉清單，不插入候選
+        if (_completion is not null && e.Text.Length > 0 && !ScriptCompletion.IsIdentChar(e.Text[0]))
+            _completion.Close();
+    }
+
+    private void OnTextEntered(object sender, TextCompositionEventArgs e)
+    {
+        if (_completion is not null || e.Text.Length != 1) return;   // 開著時由 caret 移動更新
+        // 名稱字元只在單字開頭跳出（打到一半按過 Esc 就不再打擾）；其他字元（空白、:、,、=）交給情境決定
+        ShowCompletion(explicitRequest: false, wordStartOnly: ScriptCompletion.IsIdentChar(e.Text[0]));
+    }
+
+    private void OnPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Space && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            ShowCompletion(explicitRequest: true, wordStartOnly: false);
+            e.Handled = true;
+        }
+    }
+
+    /// <summary>依游標位置開出補全清單；沒有該開的情境時什麼都不做。</summary>
+    internal void ShowCompletion(bool explicitRequest, bool wordStartOnly = false)
+    {
+        if (Editor.IsReadOnly) return;
+        var r = ScriptCompletion.Complete(Editor.Document.Text, Editor.CaretOffset);
+        if (r is null || !r.ShouldOpen(explicitRequest)) return;
+        if (wordStartOnly && r.Prefix.Length != 1) return;
+
+        _completion?.Close();
+        var window = new ScriptCompletionWindow(Editor.TextArea) { StartOffset = r.StartOffset };
+        window.SetItems(r.Matching);
+        window.Closed += (_, _) => { if (_completion == window) _completion = null; };
+        _completion = window;
+        _completionExplicit = explicitRequest;
+        window.Show();
+    }
+
+    /// <summary>清單開著時，依目前輸入重新篩選；沒有相符或已經完全打完時關閉。</summary>
+    private void RefreshCompletion()
+    {
+        if (_completion is not { } window) return;
+        var r = ScriptCompletion.Complete(Editor.Document.Text, Editor.CaretOffset);
+        if (r is null || r.StartOffset != window.StartOffset || !r.ShouldOpen(_completionExplicit))
+        {
+            window.Close();
+            return;
+        }
+        window.SetItems(r.Matching);
     }
 
     public TextEditor Editor { get; }
@@ -123,7 +193,11 @@ public sealed class ScriptEditor : ContentControl
     private void OnVmPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (ViewModel is null) return;
-        if (e.PropertyName == nameof(EditorViewModel.IsReadOnly)) Editor.IsReadOnly = ViewModel.IsReadOnly;
+        if (e.PropertyName == nameof(EditorViewModel.IsReadOnly))
+        {
+            Editor.IsReadOnly = ViewModel.IsReadOnly;
+            if (Editor.IsReadOnly) _completion?.Close();   // 開始執行就收起清單
+        }
         if (e.PropertyName == nameof(EditorViewModel.Diagnostics)) OnVisualsChanged(this, EventArgs.Empty);
     }
 

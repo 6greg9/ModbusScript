@@ -85,7 +85,24 @@ internal sealed class FakeDialogs : IDialogService
     public string? PickSaveFile(string? currentPath) => SavePath;
     public SaveChoice AskSaveChanges(string documentName) { AskSaveCount++; return SaveChoice; }
     public bool Confirm(string message) => ConfirmResult;
+    public string? ExportPath { get; set; }
+    public List<string> OpenedFolders { get; } = new();
+    public string? PickExportFile(string defaultFileName) => ExportPath;
+    public void OpenFolder(string path) => OpenedFolders.Add(path);
     public void ShowError(string message) => Errors.Add(message);
+}
+
+/// <summary>記憶體內的偏好設定。預設不寫 log 檔，避免一般測試在測試資料夾留下檔案。</summary>
+internal sealed class FakeSettings(AppSettings? initial = null) : IAppSettingsService
+{
+    public AppSettings Current { get; private set; } = initial ?? new AppSettings { WriteLogFile = false };
+    public int UpdateCount { get; private set; }
+
+    public void Update(Func<AppSettings, AppSettings> change)
+    {
+        Current = change(Current);
+        UpdateCount++;
+    }
 }
 
 internal sealed class VmFixture
@@ -95,14 +112,14 @@ internal sealed class VmFixture
     public required FixedDeviceProvider Transports { get; init; }
     public required FakeDialogs Dialogs { get; init; }
 
-    public static VmFixture Create(AppSchedulers s, FakeTransport? device = null)
+    public static VmFixture Create(AppSchedulers s, FakeTransport? device = null, FakeSettings? settings = null)
     {
         var transports = new FixedDeviceProvider(device ?? new FakeTransport());
         var run = new ScriptRunService(transports);
         var dialogs = new FakeDialogs();
         var editor = new EditorViewModel(new ScriptCheckService(), s);
         var vm = new MainViewModel(run, new ScriptFileService(), dialogs, s, editor,
-            new PacketsViewModel(editor), new OutputViewModel(editor), new ProblemsViewModel(editor), new FakeTheme())
+            new PacketsViewModel(editor), new OutputViewModel(editor), new ProblemsViewModel(editor), new FakeTheme(), settings ?? new FakeSettings())
         {
             UseSimulator = true,
         };

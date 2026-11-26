@@ -31,6 +31,9 @@ dotnet test
 ```powershell
 dotnet run --project src/ModScript.Cli -- check examples/basic_io.mbs
 dotnet run --project src/ModScript.Cli -- run examples/basic_io.mbs --trace
+dotnet run --project src/ModScript.Cli -- run examples/showcase.mbs --sim   # 不需要設備，展示所有語法（含 try / catch / retry）
+dotnet run --project src/ModScript.Cli -- run examples/ascii_strings.mbs --sim --trace   # :ascii 字串的讀寫、位元組順序與錯誤
+dotnet run --project src/ModScript.Cli -- run examples/reconnect_monitor.mbs --log   # 長時間監看：無窮迴圈 + 斷線自動重連（改成你的裝置位址）
 ```
 
 ```
@@ -74,8 +77,10 @@ dotnet run --project src/ModScript.Ui
 - 點行號左側設定斷點（或 F9）；F5 執行 / 繼續、F10 單步、F6 暫停、Shift+F5 停止。
 - 封包面板依行號分組，`wait` 的輪詢收合成「×N，最後值」，雙擊跳到該行。
 - 打字時即時靜態檢查（波浪底線 + 「問題」分頁）。
+- 自動完成：打字時依位置列出關鍵字、變數、型別、`catch` 類別、option 值等，附說明；Tab 確認、Esc 關閉，Ctrl+Space 手動叫出。
 - 勾選「模擬裝置」可以在沒有 PLC 時用記憶體內的假裝置試跑。
-- 深色模式：工具列右側切換「跟隨系統 / 淺色 / 深色」，選擇會記在 `%AppData%\ModScript\settings.json`。
+- 深色模式：工具列右側切換「跟隨系統 / 淺色 / 深色」，選擇會記在執行檔旁的 `settings.json`。
+- log 檔：勾選「寫入 log」（預設開啟）時，每次執行把輸出寫進執行檔旁 `logs\` 的檔案（10 MB 或跨日換新檔，保留 30 天）；「含封包」另外寫 TX/RX。輸出面板的「匯出」可以把目前的內容存成檔案。CLI 用 `--log`、`--log=路徑`、`--log-trace`。
 
 ![wait 等待中](docs/images/gui-wait.png)
 

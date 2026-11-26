@@ -74,6 +74,60 @@ public class DocumentationTests
         }
     }
 
+    // ───────────── 實際執行（D-042） ─────────────
+
+    private static readonly TimeSpan RunCap = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// 用全新的模擬裝置（全部為 0）執行，最多 1 秒，超過就 Stop（finally 照常執行）。
+    /// 回傳 script 本身的錯誤（script / internal 類別，含 finally 內的）；
+    /// expect / wait 逾時、Modbus 錯誤是模擬裝置的狀態與真實裝置不同，不算；被 try 攔截的是刻意示範，也不算。
+    /// </summary>
+    private static async Task<string?> RunInSimulator(string name, string code)
+    {
+        var compiled = ScriptCompiler.Compile(code);
+        if (compiled.Script is null || compiled.HasErrors) return null;   // 靜態檢查由其他測試負責
+        using var control = new ExecutionControl();
+        var interp = new Interpreter(compiled.Script, new Transport.DelegateTransportFactory(_ => new Transport.FakeTransport()), control);
+        var run = interp.RunAsync();
+        if (await Task.WhenAny(run, Task.Delay(RunCap)) != run) control.Stop();
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(20));
+
+        static bool IsScriptError(Language.Diagnostic? d) =>
+            d is not null && RuntimeCodes.KindOf(d.Code) is Language.Ast.ErrorKind.Script or Language.Ast.ErrorKind.Internal;
+        if (IsScriptError(result.Error)) return $"{name}: L{result.Error!.Span.StartLine} {result.Error.Code} {result.Error.Message}";
+        if (IsScriptError(result.Finally?.Error)) return $"{name}: finally L{result.Finally!.Error!.Span.StartLine} {result.Finally.Error.Code} {result.Finally.Error.Message}";
+        return null;
+    }
+
+    private static async Task AssertAllRun(IEnumerable<(string Name, string Code)> scripts)
+    {
+        var list = scripts.ToList();
+        var failures = (await Task.WhenAll(list.Select(s => RunInSimulator(s.Name, s.Code)))).Where(f => f is not null).ToList();
+        Assert.True(failures.Count == 0, "範例執行時發生 script 錯誤（模擬裝置）：\n" + string.Join("\n", failures));
+    }
+
+    [Fact]
+    public Task Snippets_RunWithoutScriptErrors() =>
+        AssertAllRun(Snippets().Select(o => (Snippet)o[0])
+            .Where(s => !s.Code.TrimStart().StartsWith("// expect:"))
+            .Select(s => (s.ToString(), s.Code)));
+
+    [Fact]
+    public Task Examples_RunWithoutScriptErrors() =>
+        AssertAllRun(Directory.GetFiles(Path.Combine(Root, "examples"), "*.mbs")
+            .Select(f => (Path.GetFileName(f), File.ReadAllText(f))));
+
+    [Fact]
+    public async Task RunCheck_CatchesScriptErrors_ButNotDeviceState()
+    {
+        Assert.NotNull(await RunInSimulator("t", "connect tcp \"h\"\nlet s = \"a\"\nlet t = s + 1"));            // MS3201
+        Assert.NotNull(await RunInSimulator("t", "connect tcp \"h\"\nlog \"a\"\nfinally {\n    hr[0] = 70000\n}"));   // finally 內 MS3202
+        Assert.Null(await RunInSimulator("t", "connect tcp \"h\"\nexpect di[0] == ON"));                       // 裝置狀態：不算
+        Assert.Null(await RunInSimulator("t", "connect tcp \"h\"\nloop {\n    delay 10ms\n}"));               // 跑不完：停止，不算
+        Assert.Null(await RunInSimulator("t", "connect tcp \"h\"\ntry {\n    hr[0] = 70000\n} catch script {\n    log \"x\"\n}"));   // 刻意示範
+    }
+
     [Fact]
     public void DiagnosticsDoc_CoversEveryCode()
     {

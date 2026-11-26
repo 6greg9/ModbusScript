@@ -254,3 +254,25 @@ public class OutputLogTests
         Assert.Equal(2, log.DroppedCount);
     }
 }
+
+/// <summary>跑完後看得出 finally 有執行（主程式失敗時，編輯器只剩紅行，容易誤以為 finally 沒跑）。</summary>
+public class FinallyVisibilityTests
+{
+    [Fact]
+    public void OutputLog_ReportsFinallyCompleted()
+    {
+        var log = new OutputLog();
+        log.Apply(Started());
+        var err = new Diagnostic(Severity.Error, "MS3002", "設定值沒有寫進去", TestSupport.L(3));
+        log.Apply(new ScriptFinished(TestSupport.At(500), FinishStatus.Failed, err,
+            new FinallyResult(FinallyStatus.Completed, null, TimeSpan.FromMilliseconds(12.4))));
+        Assert.Equal(new[] { "開始執行", "失敗：MS3002 設定值沒有寫進去", "finally 完成（12 ms）" }, log.Entries.Select(e => e.Message));
+        Assert.Equal(OutputKind.Info, log.Entries[^1].Kind);
+
+        // 沒有 finally 的 script 不會多一筆
+        var plain = new OutputLog();
+        plain.Apply(Started());
+        plain.Apply(new ScriptFinished(TestSupport.At(10), FinishStatus.Completed, null, null));
+        Assert.Equal(new[] { "開始執行", "完成" }, plain.Entries.Select(e => e.Message));
+    }
+}

@@ -146,7 +146,7 @@ public static class ScriptFormatter
     private static readonly HashSet<string> NoSpaceBefore = [")", "]", ",", "..", ".", ":"];
     private static readonly HashSet<string> NoSpaceAfter = ["(", "[", "..", ".", ":"];
     private static readonly HashSet<string> AddressSpaces = ["coil", "di", "hr", "ir"];
-    private static readonly HashSet<string> OperandEndKeywords = ["ON", "OFF", "true", "false", "u16", "i16", "u32", "i32", "f32", "f64"];
+    private static readonly HashSet<string> OperandEndKeywords = ["ON", "OFF", "true", "false", "u16", "i16", "u32", "i32", "f32", "f64", "ascii"];
 
     /// <summary>token 是否為運算元的結尾（決定後面的 - 是二元還是一元）。</summary>
     private static bool EndsOperand(IToken t) =>

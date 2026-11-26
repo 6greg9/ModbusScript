@@ -19,6 +19,7 @@ public sealed class LineStateTracker
     private readonly Dictionary<int, int> _loopCounts = new();
     private readonly Dictionary<int, WaitInfo> _waits = new();
     private readonly Dictionary<int, int[]> _loopChain = new();
+    private readonly Dictionary<int, int> _retryCounts = new();
 
     /// <summary>每次 Apply 改變狀態時遞增，View 用來判斷是否需要重繪。</summary>
     public int Version { get; private set; }
@@ -31,7 +32,7 @@ public sealed class LineStateTracker
     public PauseReason? PauseReason { get; private set; }
 
     /// <summary>沒有任何要顯示的執行結果（行狀態、迴圈圈數、wait 資訊、目前 / 暫停位置）。</summary>
-    public bool IsEmpty => _status.Count == 0 && _loopCounts.Count == 0 && _waits.Count == 0
+    public bool IsEmpty => _status.Count == 0 && _loopCounts.Count == 0 && _waits.Count == 0 && _retryCounts.Count == 0
                            && CurrentLine is null && PausedLine is null;
 
     public void Reset(ScriptNode? script)
@@ -39,6 +40,7 @@ public sealed class LineStateTracker
         _status.Clear();
         _loopCounts.Clear();
         _waits.Clear();
+        _retryCounts.Clear();
         _loopChain.Clear();
         CurrentLine = null;
         PausedLine = null;
@@ -65,6 +67,10 @@ public sealed class LineStateTracker
                 case RepeatStmt r: Walk(r.Body.Statements, [.. chain, s.Span.StartLine]); break;
                 case WhileStmt w: Walk(w.Body.Statements, [.. chain, s.Span.StartLine]); break;
                 case LoopStmt l: Walk(l.Body.Statements, [.. chain, s.Span.StartLine]); break;
+                case TryStmt t:
+                    Walk(t.Body.Statements, chain);
+                    foreach (var c in t.Catches) Walk(c.Body.Statements, chain);
+                    break;
             }
         }
     }
@@ -75,6 +81,9 @@ public sealed class LineStateTracker
     public int? LoopCountOf(int line) => _loopCounts.TryGetValue(line, out var c) ? c : null;
 
     public WaitInfo? WaitOf(int line) => _waits.TryGetValue(line, out var w) ? w : null;
+
+    /// <summary>try 行目前重試了幾次；沒有重試過為 null（D-044）。</summary>
+    public int? RetryCountOf(int line) => _retryCounts.TryGetValue(line, out var c) ? c : null;
 
     public IReadOnlyDictionary<int, LineStatus> Statuses => _status;
     public IReadOnlyDictionary<int, int> LoopCounts => _loopCounts;
@@ -87,6 +96,10 @@ public sealed class LineStateTracker
                 _status.Clear();
                 _loopCounts.Clear();
                 _waits.Clear();
+                _retryCounts.Clear();
+                break;
+            case TryRetried r:
+                _retryCounts[r.TrySpan.StartLine] = r.Attempt;
                 break;
             case LineEntered l:
             {
@@ -128,6 +141,7 @@ public sealed class LineStateTracker
                     _status.Remove(line);
                 _loopCounts.Clear();
                 _waits.Clear();
+                _retryCounts.Clear();
                 break;
             default:
                 return;

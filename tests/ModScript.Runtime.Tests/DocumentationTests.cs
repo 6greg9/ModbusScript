@@ -6,7 +6,7 @@ using ModScript.Runtime;
 namespace ModScript.Runtime.Tests;
 
 /// <summary>
-/// 文件與實作一致性：給人與 AI agent 讀的文件（skills/modscript、README、AGENTS.md）
+/// 文件與實作一致性：給人與 AI agent 讀的文件（skills/modscript、docs/wiki、README、AGENTS.md）
 /// 中的 ```mbs 範例必須真的能通過靜態檢查，診斷代碼表必須涵蓋所有代碼。
 /// </summary>
 public class DocumentationTests
@@ -24,6 +24,7 @@ public class DocumentationTests
 
     private static IEnumerable<string> DocFiles() =>
         Directory.GetFiles(SkillDir, "*.md", SearchOption.AllDirectories)
+            .Concat(Directory.GetFiles(Path.Combine(Root, "docs", "wiki"), "*.md"))
             .Append(Path.Combine(Root, "README.md"))
             .Append(Path.Combine(Root, "AGENTS.md"));
 

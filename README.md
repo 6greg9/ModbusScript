@@ -2,7 +2,7 @@
 
 操作 Modbus 裝置的腳本語言與執行器：逐行執行、可單步、可下斷點、可隨時停止，每一行都看得到它產生的 Modbus 封包。
 
-規格見 [SPEC.md](SPEC.md)，實作決策見 [docs/decisions.md](docs/decisions.md)。
+第一次使用請看[入門教學 wiki](docs/wiki/Home.md)。規格見 [SPEC.md](SPEC.md)，實作決策見 [docs/decisions.md](docs/decisions.md)。
 
 ```
 connect tcp "192.168.1.10:502" unit 1 timeout 1s

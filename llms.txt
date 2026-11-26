@@ -11,6 +11,7 @@
 - [常用寫法](skills/modscript/references/cookbook.md)
 - [診斷代碼與修正](skills/modscript/references/diagnostics.md)
 - [CLI](skills/modscript/references/cli.md)：check --json、run --sim --set、結束代碼、trace 格式
+- [入門教學 wiki](docs/wiki/Home.md)：給人看的逐步教學（快速開始、位址、流程、錯誤處理、範例、常見錯誤）
 
 ## 開發
 

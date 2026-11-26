@@ -42,6 +42,7 @@ dotnet test ModScript.slnx
 | `src/ModScript.Ui` | WPF：ViewModel、View、AvalonEdit、DI | CommunityToolkit.Mvvm 管屬性與簡單命令，ReactiveUI 管執行命令與事件流；顏色一律 `DynamicResource` |
 | `tests/` | xUnit | GUI 測試用 `TestSupport.OnDispatcher` 在 STA 執行緒上跑 |
 | `skills/modscript/` | 給 agent 的 ModScript skill | `.claude/skills/modscript/` 只是入口 stub |
+| `docs/wiki/` | 給人看的入門教學 | ` ```mbs ` 範例和 skill 文件一樣有測試檢查；語言行為改變時一起更新 |
 | `examples/` | 範例腳本 | 全部必須通過 `check`，且是 `fmt` 後的樣子 |
 
 ## 慣例

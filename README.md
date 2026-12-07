@@ -97,3 +97,7 @@ dotnet run --project src/ModScript.Ui
 | `src/ModScript.Ui` | WPF GUI：ViewModel（CommunityToolkit.Mvvm + ReactiveUI）、AvalonEdit 編輯器、DI 組裝 |
 | `tests/` | xUnit 測試（parser、analyzer、runtime、NModbus 整合、CLI、golden、GUI service 與 ViewModel） |
 | `examples/` | 範例腳本；`examples/expected/` 為 golden trace |
+
+## 授權
+
+[MIT License](LICENSE)

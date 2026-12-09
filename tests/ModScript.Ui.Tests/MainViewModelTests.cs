@@ -12,7 +12,7 @@ public class MainViewModelTests
     private const string C = "connect tcp \"127.0.0.1\"\n";
 
     [Fact]
-    public void Run_Completes_UpdatesViews() => OnDispatcher(async s =>
+    public Task Run_Completes_UpdatesViews() => OnDispatcher(async s =>
     {
         var f = VmFixture.Create(s);
         var vm = f.Vm;
@@ -35,7 +35,7 @@ public class MainViewModelTests
     });
 
     [Fact]
-    public void Commands_FollowRunState() => OnDispatcher(async s =>
+    public Task Commands_FollowRunState() => OnDispatcher(async s =>
     {
         var f = VmFixture.Create(s);
         var vm = f.Vm;
@@ -64,7 +64,7 @@ public class MainViewModelTests
     });
 
     [Fact]
-    public void Step_FromIdle_PausesAtFirstLine() => OnDispatcher(async s =>
+    public Task Step_FromIdle_PausesAtFirstLine() => OnDispatcher(async s =>
     {
         var f = VmFixture.Create(s);
         var vm = f.Vm;
@@ -81,7 +81,7 @@ public class MainViewModelTests
     });
 
     [Fact]
-    public void Breakpoints_FromEditor_ReachService_AndFollowEdits() => OnDispatcher(async s =>
+    public Task Breakpoints_FromEditor_ReachService_AndFollowEdits() => OnDispatcher(async s =>
     {
         var f = VmFixture.Create(s);
         var vm = f.Vm;
@@ -110,7 +110,7 @@ public class MainViewModelTests
     });
 
     [Fact]
-    public void StaticErrors_BlockRun_ShowProblems() => OnDispatcher(async s =>
+    public Task StaticErrors_BlockRun_ShowProblems() => OnDispatcher(async s =>
     {
         var f = VmFixture.Create(s);
         var vm = f.Vm;
@@ -125,7 +125,7 @@ public class MainViewModelTests
     });
 
     [Fact]
-    public void LiveCheck_UpdatesProblemsAfterTyping() => OnDispatcher(async s =>
+    public Task LiveCheck_UpdatesProblemsAfterTyping() => OnDispatcher(async s =>
     {
         var f = VmFixture.Create(s);
         var vm = f.Vm;
@@ -139,7 +139,7 @@ public class MainViewModelTests
     });
 
     [Fact]
-    public void Failure_IsReported_AndRevealed() => OnDispatcher(async s =>
+    public Task Failure_IsReported_AndRevealed() => OnDispatcher(async s =>
     {
         var device = new FakeTransport();
         device.InjectException(ModbusFunctionCodes.ReadHoldingRegisters, 50, 2);
@@ -157,7 +157,7 @@ public class MainViewModelTests
     });
 
     [Fact]
-    public void Wait_IsCollapsedInPackets_AndShownInEditor() => OnDispatcher(async s =>
+    public Task Wait_IsCollapsedInPackets_AndShownInEditor() => OnDispatcher(async s =>
     {
         var f = VmFixture.Create(s);
         var vm = f.Vm;
@@ -174,7 +174,7 @@ public class MainViewModelTests
     });
 
     [Fact]
-    public void Open_Save_DirtyTracking() => OnDispatcher(async s =>
+    public Task Open_Save_DirtyTracking() => OnDispatcher(async s =>
     {
         var dir = Path.Combine(Path.GetTempPath(), "modscript-ui-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
@@ -221,7 +221,7 @@ public class MainViewModelTests
     });
 
     [Fact]
-    public void ConfirmClose_WhileRunning_StopsAndRunsFinally() => OnDispatcher(async s =>
+    public Task ConfirmClose_WhileRunning_StopsAndRunsFinally() => OnDispatcher(async s =>
     {
         var f = VmFixture.Create(s);
         var vm = f.Vm;
@@ -241,7 +241,7 @@ public class MainViewModelTests
     });
 
     [Fact]
-    public void EditingAfterRun_ClearsLineStates() => OnDispatcher(async s =>
+    public Task EditingAfterRun_ClearsLineStates() => OnDispatcher(async s =>
     {
         var f = VmFixture.Create(s);
         var vm = f.Vm;
@@ -264,7 +264,7 @@ public class MainViewModelTests
     });
 
     [Fact]
-    public void LineStates_NotClearedWhileRunning() => OnDispatcher(async s =>
+    public Task LineStates_NotClearedWhileRunning() => OnDispatcher(async s =>
     {
         var f = VmFixture.Create(s);
         var vm = f.Vm;
@@ -283,7 +283,7 @@ public class MainViewModelTests
     });
 
     [Fact]
-    public void Format_RewritesText_KeepsBreakpoints_SingleUndo() => OnDispatcher(s =>
+    public Task Format_RewritesText_KeepsBreakpoints_SingleUndo() => OnDispatcher(s =>
     {
         var f = VmFixture.Create(s);
         var vm = f.Vm;
@@ -309,7 +309,7 @@ public class MainViewModelTests
     });
 
     [Fact]
-    public void Format_WithSyntaxError_LeavesTextAndShowsProblems() => OnDispatcher(s =>
+    public Task Format_WithSyntaxError_LeavesTextAndShowsProblems() => OnDispatcher(s =>
     {
         var f = VmFixture.Create(s);
         var vm = f.Vm;
@@ -323,7 +323,7 @@ public class MainViewModelTests
     });
 
     [Fact]
-    public void Format_DisabledWhileRunning() => OnDispatcher(async s =>
+    public Task Format_DisabledWhileRunning() => OnDispatcher(async s =>
     {
         var f = VmFixture.Create(s);
         var vm = f.Vm;
@@ -338,7 +338,7 @@ public class MainViewModelTests
     });
 
     [Fact]
-    public void DeviceMode_WhenSimulatorUnchecked() => OnDispatcher(async s =>
+    public Task DeviceMode_WhenSimulatorUnchecked() => OnDispatcher(async s =>
     {
         var f = VmFixture.Create(s);
         f.Vm.UseSimulator = false;

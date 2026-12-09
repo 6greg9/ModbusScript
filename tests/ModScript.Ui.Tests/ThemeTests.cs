@@ -1,7 +1,10 @@
 using System.ComponentModel;
 using System.Text.RegularExpressions;
-using System.Windows;
-using System.Windows.Media;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Markup.Xaml;
+using Avalonia.Media;
+using Avalonia.Styling;
 using ModScript.Ui.Core.Services;
 using ModScript.Ui.Editor;
 using ModScript.Ui.Infrastructure;
@@ -21,24 +24,21 @@ public class ThemeTests
         }
     }
 
-    private static ResourceDictionary LoadColors(string name)
-    {
-        _ = System.IO.Packaging.PackUriHelper.UriSchemePack;   // 註冊 pack:// scheme
-        return (ResourceDictionary)Application.LoadComponent(new Uri($"/ModScript.Ui;component/Themes/{name}", UriKind.Relative));
-    }
+    private static ResourceDictionary LoadColors(string name) =>
+        (ResourceDictionary)AvaloniaXamlLoader.Load(new Uri($"avares://ModScript.Ui/Themes/{name}"));
 
     [Fact]
-    public void ColorDictionaries_HaveSameKeys_AndCoverEveryDynamicResource() => OnDispatcher(_ =>
+    public Task ColorDictionaries_HaveSameKeys_AndCoverEveryDynamicResource() => OnDispatcher(_ =>
     {
-        var light = LoadColors("Colors.Light.xaml");
-        var dark = LoadColors("Colors.Dark.xaml");
+        var light = LoadColors("Colors.Light.axaml");
+        var dark = LoadColors("Colors.Dark.axaml");
         var lightKeys = light.Keys.Cast<string>().Order().ToList();
         var darkKeys = dark.Keys.Cast<string>().Order().ToList();
         Assert.Equal(lightKeys, darkKeys);
-        Assert.All(lightKeys, k => Assert.IsType<SolidColorBrush>(light[k]));
+        Assert.All(lightKeys, k => Assert.IsAssignableFrom<ISolidColorBrush>(light[k]));
 
         // Theme.xaml 與 MainWindow.xaml 用到的每個 DynamicResource 都要在色彩字典裡
-        var used = new[] { "Themes/Theme.xaml", "Views/MainWindow.xaml" }
+        var used = new[] { "Themes/Theme.axaml", "Views/MainWindow.axaml" }
             .SelectMany(f => Regex.Matches(File.ReadAllText(Path.Combine(UiSourceDir, f)), @"\{DynamicResource ([A-Za-z0-9_]+)\}").Select(m => m.Groups[1].Value))
             .Distinct()
             .ToList();
@@ -48,15 +48,15 @@ public class ThemeTests
     });
 
     [Fact]
-    public void DarkColors_AreActuallyDark() => OnDispatcher(_ =>
+    public Task DarkColors_AreActuallyDark() => OnDispatcher(_ =>
     {
         static double Luma(ResourceDictionary d, string key)
         {
-            var c = ((SolidColorBrush)d[key]).Color;
+            var c = Assert.IsAssignableFrom<ISolidColorBrush>(d[key]).Color;
             return 0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B;
         }
-        var light = LoadColors("Colors.Light.xaml");
-        var dark = LoadColors("Colors.Dark.xaml");
+        var light = LoadColors("Colors.Light.axaml");
+        var dark = LoadColors("Colors.Dark.axaml");
         foreach (var key in new[] { "WindowBack", "PanelBack", "ToolbarBack" })
         {
             Assert.True(Luma(light, key) > 200, key);
@@ -67,7 +67,7 @@ public class ThemeTests
     });
 
     [Fact]
-    public void SyntaxHighlighting_LoadsForBothThemes_WithDifferentColors() => OnDispatcher(_ =>
+    public Task SyntaxHighlighting_LoadsForBothThemes_WithDifferentColors() => OnDispatcher(_ =>
     {
         var light = ScriptEditor.LoadHighlighting(EditorPalette.Light);
         var dark = ScriptEditor.LoadHighlighting(EditorPalette.Dark);
@@ -83,26 +83,24 @@ public class ThemeTests
     });
 
     [Fact]
-    public void ThemeService_SetMode_PersistsAndNotifies() => OnDispatcher(_ =>
+    public Task ThemeService_SetMode_PersistsAndNotifies() => OnDispatcher(_ =>
     {
         var path = Path.Combine(Path.GetTempPath(), $"modscript-theme-{Guid.NewGuid():N}.json");
         try
         {
             var settings = new AppSettingsService(path);
-            bool systemDark = true;
-            using var svc = new ThemeService(settings, () => systemDark);
+            using var svc = new ThemeService(settings, Application.Current!);
             int changed = 0;
             svc.Changed += (_, _) => changed++;
 
             Assert.Equal(AppThemeMode.System, svc.Mode);
-            Assert.True(svc.IsDark);                 // 跟隨系統（系統為深色）
-            systemDark = false;
-            Assert.False(svc.IsDark);
+            Assert.Equal(ThemeVariant.Default, Application.Current!.RequestedThemeVariant);
 
             svc.SetMode(AppThemeMode.Dark);
             Assert.True(svc.IsDark);
             svc.SetMode(AppThemeMode.Dark);          // 相同模式不重複通知
             Assert.Equal(1, changed);
+            Assert.Equal(ThemeVariant.Dark, Application.Current.RequestedThemeVariant);
             Assert.Equal(AppThemeMode.Dark, new AppSettingsService(path).Current.Theme);
         }
         finally { File.Delete(path); }
@@ -129,7 +127,7 @@ public class ThemeTests
     }
 
     [Fact]
-    public void ViewModel_CyclesTheme() => OnDispatcher(s =>
+    public Task ViewModel_CyclesTheme() => OnDispatcher(s =>
     {
         var f = VmFixture.Create(s);
         var vm = f.Vm;
@@ -141,10 +139,9 @@ public class ThemeTests
         Assert.Equal((AppThemeMode.Light, "淺色", false), (vm.ThemeMode, vm.ThemeLabel, vm.IsDarkTheme));
         vm.CycleThemeCommand.Execute(null);
         Assert.Equal((AppThemeMode.Dark, "深色", true), (vm.ThemeMode, vm.ThemeLabel, vm.IsDarkTheme));
-        Assert.Equal("", vm.ThemeIcon);
         vm.CycleThemeCommand.Execute(null);
         Assert.Equal(AppThemeMode.System, vm.ThemeMode);
-        Assert.Contains(string.Empty, changed);    // 通知所有繫結（IsDarkTheme、ThemeLabel、ThemeIcon）
+        Assert.Contains(string.Empty, changed);    // 通知所有繫結（IsDarkTheme、ThemeLabel）
         return Task.CompletedTask;
     });
 }

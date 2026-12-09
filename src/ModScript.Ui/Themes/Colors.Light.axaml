@@ -1,6 +1,6 @@
-<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <!-- 淺色主題。key 必須與 Colors.Dark.xaml 完全相同（有測試檢查）。 -->
+    <!-- 淺色主題。key 必須與 Colors.Dark.axaml 完全相同（有測試檢查）。 -->
     <SolidColorBrush x:Key="WindowBack" Color="#EEF1F5" />
     <SolidColorBrush x:Key="PanelBack" Color="#FFFFFF" />
     <SolidColorBrush x:Key="PanelBorder" Color="#D9DEE5" />

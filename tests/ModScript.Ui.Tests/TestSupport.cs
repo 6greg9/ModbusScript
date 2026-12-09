@@ -1,6 +1,8 @@
 using System.Reactive.Concurrency;
-using System.Runtime.ExceptionServices;
-using System.Windows.Threading;
+using System.Windows.Input;
+using Avalonia;
+using Avalonia.Headless;
+using Avalonia.Threading;
 using ModScript.Language;
 using ModScript.Runtime;
 using ModScript.Runtime.Transport;
@@ -8,7 +10,16 @@ using ModScript.Ui.Core.Services;
 using ModScript.Ui.Infrastructure;
 using ModScript.Ui.ViewModels;
 
+[assembly: AvaloniaTestApplication(typeof(ModScript.Ui.Tests.HeadlessApp))]
+
 namespace ModScript.Ui.Tests;
+
+public static class HeadlessApp
+{
+    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>()
+        .UseSkia()
+        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false });
+}
 
 internal static class TestSupport
 {
@@ -18,33 +29,16 @@ internal static class TestSupport
 
     public static DateTimeOffset At(int ms) => T0.AddMilliseconds(ms);
 
-    /// <summary>在有 Dispatcher 的 STA 執行緒上跑測試（ViewModel、TextDocument 需要 UI 執行緒）。</summary>
-    public static void OnDispatcher(Func<AppSchedulers, Task> test, int timeoutMs = 30_000)
+    /// <summary>在 Avalonia Headless 的 UI 執行緒上跑測試。</summary>
+    public static async Task OnDispatcher(Func<AppSchedulers, Task> test, int timeoutMs = 30_000)
     {
-        ExceptionDispatchInfo? error = null;
-        var thread = new Thread(() =>
+        var session = HeadlessUnitTestSession.GetOrStartForAssembly(typeof(TestSupport).Assembly);
+        await session.Dispatch(async () =>
         {
-            var dispatcher = Dispatcher.CurrentDispatcher;
-            var ctx = new DispatcherSynchronizationContext(dispatcher);
-            SynchronizationContext.SetSynchronizationContext(ctx);
-            var schedulers = new AppSchedulers(new SynchronizationContextScheduler(ctx), TaskPoolScheduler.Default);
-            var frame = new DispatcherFrame();
-            Task task;
-            try { task = test(schedulers); }
-            catch (Exception ex) { task = Task.FromException(ex); }
-            task.ContinueWith(_ => frame.Continue = false, TaskScheduler.Default);
-            var timer = new DispatcherTimer(TimeSpan.FromMilliseconds(timeoutMs), DispatcherPriority.Send,
-                (_, _) => frame.Continue = false, dispatcher);
-            Dispatcher.PushFrame(frame);
-            timer.Stop();
-            if (!task.IsCompleted) error = ExceptionDispatchInfo.Capture(new TimeoutException("測試逾時"));
-            else if (task.IsFaulted) error = ExceptionDispatchInfo.Capture(task.Exception!.InnerException!);
-            dispatcher.InvokeShutdown();
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
-        error?.Throw();
+            var ui = new SynchronizationContextScheduler(new AvaloniaSynchronizationContext());
+            await test(new AppSchedulers(ui, TaskPoolScheduler.Default)).WaitAsync(TimeSpan.FromMilliseconds(timeoutMs));
+            return true;
+        }, CancellationToken.None);
     }
 
     public static async Task WaitUntil(Func<bool> cond, int timeoutMs = 10_000)
@@ -81,15 +75,15 @@ internal sealed class FakeDialogs : IDialogService
     public List<string> Errors { get; } = new();
     public int AskSaveCount { get; private set; }
 
-    public string? PickOpenFile() => OpenPath;
-    public string? PickSaveFile(string? currentPath) => SavePath;
-    public SaveChoice AskSaveChanges(string documentName) { AskSaveCount++; return SaveChoice; }
-    public bool Confirm(string message) => ConfirmResult;
+    public Task<string?> PickOpenFileAsync() => Task.FromResult(OpenPath);
+    public Task<string?> PickSaveFileAsync(string? currentPath) => Task.FromResult(SavePath);
+    public Task<SaveChoice> AskSaveChangesAsync(string documentName) { AskSaveCount++; return Task.FromResult(SaveChoice); }
+    public Task<bool> ConfirmAsync(string message) => Task.FromResult(ConfirmResult);
     public string? ExportPath { get; set; }
     public List<string> OpenedFolders { get; } = new();
-    public string? PickExportFile(string defaultFileName) => ExportPath;
-    public void OpenFolder(string path) => OpenedFolders.Add(path);
-    public void ShowError(string message) => Errors.Add(message);
+    public Task<string?> PickExportFileAsync(string defaultFileName) => Task.FromResult(ExportPath);
+    public Task OpenFolderAsync(string path) { OpenedFolders.Add(path); return Task.CompletedTask; }
+    public Task ShowErrorAsync(string message) { Errors.Add(message); return Task.CompletedTask; }
 }
 
 /// <summary>記憶體內的偏好設定。預設不寫 log 檔，避免一般測試在測試資料夾留下檔案。</summary>
@@ -126,7 +120,7 @@ internal sealed class VmFixture
         return new VmFixture { Vm = vm, Run = run, Transports = transports, Dialogs = dialogs };
     }
 
-    public static bool CanExecute(System.Windows.Input.ICommand c) => c.CanExecute(null);
+    public static bool CanExecute(ICommand c) => c.CanExecute(null);
 }
 
 internal static class Events

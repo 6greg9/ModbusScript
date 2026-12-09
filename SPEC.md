@@ -469,7 +469,7 @@ modscript run script.mbs [--trace]    # 執行；--trace 顯示行號與封包
 - Ctrl+C = Stop（會執行 `finally`）；再按一次強制結束。
 - 結束代碼：0 Completed、1 Failed、2 Stopped、3 靜態檢查錯誤。
 
-### M6：GUI（之後再決定框架）
+### M6：GUI（Avalonia UI，見 docs/decisions.md D-048）
 - 程式碼編輯區：逐行高亮（執行中、等待、完成、失敗）、行號區點擊設定斷點、迴圈行顯示迭代次數。
 - 控制列：Run / Step / Pause / Stop。
 - 封包面板：依行號分組；`wait` 的輪詢封包收合成「×N，最後值」。

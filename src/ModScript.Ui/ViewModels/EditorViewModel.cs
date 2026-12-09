@@ -2,7 +2,7 @@ using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using ICSharpCode.AvalonEdit.Document;
+using AvaloniaEdit.Document;
 using ModScript.Language;
 using ModScript.Ui.Core.Models;
 using ModScript.Ui.Core.Services;

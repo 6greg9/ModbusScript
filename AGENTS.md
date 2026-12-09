@@ -17,7 +17,7 @@ ModScript：操作 Modbus 裝置的腳本語言（`.mbs`）與執行器，C# / .
 
 ## 建置與測試
 
-需要 .NET 10 SDK 與 Java（ANTLR 在 build 時產生 parser）。GUI 與 GUI 測試只能在 Windows 建置。
+需要 .NET 10 SDK 與 Java（ANTLR 在 build 時產生 parser）。GUI 使用 Avalonia UI，GUI 測試以 Avalonia Headless 執行。
 
 ```powershell
 dotnet build ModScript.slnx
@@ -28,7 +28,7 @@ dotnet test ModScript.slnx
 - examples 的 golden trace（`examples/expected/*.trace`）要更新時：`$env:MODSCRIPT_UPDATE_GOLDEN = "1"; dotnet test tests/ModScript.Runtime.Tests --filter Golden`，然後**逐行檢查**產生的內容再提交。
 - GUI 版面檢查（不需要互動）：
   ```powershell
-  src/ModScript.Ui/bin/Debug/net10.0-windows10.0.19041.0/ModScript.Ui.exe --snapshot out.png --sim --run --theme dark
+  dotnet run --project src/ModScript.Ui -- --snapshot out.png --open examples/basic_io.mbs --sim --run --theme dark
   ```
 
 ## 專案結構
@@ -38,9 +38,9 @@ dotnet test ModScript.slnx
 | `src/ModScript.Language` | ANTLR 文法（`Grammar/ModScript.g4`）、AST、AstBuilder、Analyzer、Diagnostic | 不可引用 ANTLR 以外的套件；AST 不可暴露 ANTLR 型別 |
 | `src/ModScript.Runtime` | Interpreter、ExecutionControl、事件、RegisterCodec、NModbus / Fake transport | 所有 I/O 與等待都接受 CancellationToken |
 | `src/ModScript.Cli` | `modscript check / run / fmt` | 結束代碼 0/1/2/3/4 固定 |
-| `src/ModScript.Ui.Core` | GUI 的 service 層與彙整模型 | 不可依賴 WPF；業務邏輯放這裡 |
-| `src/ModScript.Ui` | WPF：ViewModel、View、AvalonEdit、DI | CommunityToolkit.Mvvm 管屬性與簡單命令，ReactiveUI 管執行命令與事件流；顏色一律 `DynamicResource` |
-| `tests/` | xUnit | GUI 測試用 `TestSupport.OnDispatcher` 在 STA 執行緒上跑 |
+| `src/ModScript.Ui.Core` | GUI 的 service 層與彙整模型 | 不可依賴桌面 UI 框架；業務邏輯放這裡 |
+| `src/ModScript.Ui` | Avalonia UI：ViewModel、View、AvaloniaEdit、DI | CommunityToolkit.Mvvm 管屬性與簡單命令，ReactiveUI 管執行命令與事件流；顏色一律 `DynamicResource` |
+| `tests/` | xUnit | GUI 測試用 `TestSupport.OnDispatcher` 在 Avalonia Headless 的 UI 執行緒上跑 |
 | `skills/modscript/` | 給 agent 的 ModScript skill | `.claude/skills/modscript/` 只是入口 stub |
 | `docs/wiki/` | 給人看的入門教學 | ` ```mbs ` 範例和 skill 文件一樣有測試檢查；語言行為改變時一起更新 |
 | `examples/` | 範例腳本 | 全部必須通過 `check`，且是 `fmt` 後的樣子 |

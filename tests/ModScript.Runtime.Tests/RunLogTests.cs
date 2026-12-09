@@ -111,7 +111,7 @@ public class RunLogTests : IDisposable
         }
         Assert.Equal(2, File.ReadAllLines(file).Length);
 
-        using var bad = RunLogWriter.Create(new RunLogSettings { Path = _dir }, "a:b*c", false, new DateTime(2026, 1, 1));
+        using var bad = RunLogWriter.Create(new RunLogSettings { Path = _dir }, "a/b\0c", false, new DateTime(2026, 1, 1));
         Assert.Equal("a_b_c_20260101-000000.log", Path.GetFileName(bad.FilePath));
     }
 

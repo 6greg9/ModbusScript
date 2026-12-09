@@ -21,9 +21,9 @@ finally {
 
 需要 .NET 10 SDK 與 Java（ANTLR 在 build 時產生 parser）。
 
-```powershell
-dotnet build
-dotnet test
+```sh
+dotnet build ModScript.slnx
+dotnet test ModScript.slnx
 ```
 
 ## CLI
@@ -67,11 +67,13 @@ dotnet run --project src/ModScript.Cli -- run examples/reconnect_monitor.mbs --l
 
 ## GUI
 
-```powershell
+桌面介面採用 Avalonia UI，支援 Windows、Linux 與 macOS。
+
+```sh
 dotnet run --project src/ModScript.Ui
 ```
 
-![執行中](docs/images/gui-running.png)
+![模擬執行完成](docs/images/gui-running.png)
 
 - 逐行高亮：執行中（黃）、等待（橘）、完成（綠）、失敗（紅）；迴圈行顯示目前圈數。跑完後只留下失敗（紅）與停止（灰）的行，編輯或下次執行時清掉。
 - 點行號左側設定斷點（或 F9）；F5 執行 / 繼續、F10 單步、F6 暫停、Shift+F5 停止。
@@ -93,9 +95,9 @@ dotnet run --project src/ModScript.Ui
 | `src/ModScript.Language` | ANTLR 文法、AST、AstBuilder、Analyzer（不依賴 Modbus 套件） |
 | `src/ModScript.Runtime` | Interpreter、ExecutionControl、事件、RegisterCodec、NModbus / Fake transport |
 | `src/ModScript.Cli` | `modscript check` / `run` |
-| `src/ModScript.Ui.Core` | GUI 的 service 層與彙整模型（執行、檢查、檔案、封包分組、行狀態），不依賴 WPF |
-| `src/ModScript.Ui` | WPF GUI：ViewModel（CommunityToolkit.Mvvm + ReactiveUI）、AvalonEdit 編輯器、DI 組裝 |
-| `tests/` | xUnit 測試（parser、analyzer、runtime、NModbus 整合、CLI、golden、GUI service 與 ViewModel） |
+| `src/ModScript.Ui.Core` | GUI 的 service 層與彙整模型（執行、檢查、檔案、封包分組、行狀態），獨立於桌面 UI 框架 |
+| `src/ModScript.Ui` | Avalonia UI：ViewModel（CommunityToolkit.Mvvm + ReactiveUI）、AvaloniaEdit 編輯器、DI 組裝 |
+| `tests/` | xUnit 測試（parser、analyzer、runtime、NModbus 整合、CLI、golden、GUI service、ViewModel 與 Avalonia Headless） |
 | `examples/` | 範例腳本；`examples/expected/` 為 golden trace |
 
 ## 授權

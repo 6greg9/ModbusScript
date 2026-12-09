@@ -1,10 +1,12 @@
-﻿using System.IO;
+using System.IO;
 using System.Reactive.Concurrency;
 using System.Reactive.Linq;
-using System.Windows;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
-using System.Windows.Threading;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Markup.Xaml;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
 using Microsoft.Extensions.DependencyInjection;
 using ModScript.Ui.Core.Services;
 using ModScript.Ui.Infrastructure;
@@ -24,19 +26,20 @@ public partial class App : Application
     private ServiceProvider? _services;
 
     /// <param name="settingsPath">偏好檔位置；null 為執行檔目錄下的 settings.json（snapshot 模式用暫存檔，不動使用者設定）。</param>
-    public static ServiceProvider BuildServices(Dispatcher dispatcher, string? settingsPath = null)
+    private ServiceProvider BuildServices(IClassicDesktopStyleApplicationLifetime desktop, string? settingsPath)
     {
         var services = new ServiceCollection();
-        var ui = new SynchronizationContextScheduler(new DispatcherSynchronizationContext(dispatcher));
+        var ui = new SynchronizationContextScheduler(new AvaloniaSynchronizationContext());
         services.AddSingleton(new AppSchedulers(ui, TaskPoolScheduler.Default));
 
-        // service 層（Core，無 WPF 依賴）
+        // service 層
         services.AddSingleton<IAppSettingsService>(_ => new AppSettingsService(settingsPath));
         services.AddSingleton<ITransportProvider, TransportProvider>();
         services.AddSingleton<IScriptRunService>(sp => new ScriptRunService(sp.GetRequiredService<ITransportProvider>()));
         services.AddSingleton<IScriptCheckService, ScriptCheckService>();
         services.AddSingleton<IScriptFileService, ScriptFileService>();
-        services.AddSingleton<IDialogService, DialogService>();
+        services.AddSingleton<IDialogService>(_ => new DialogService(() => desktop.MainWindow));
+        services.AddSingleton<Application>(this);
         services.AddSingleton<ThemeService>();
         services.AddSingleton<IThemeService>(sp => sp.GetRequiredService<ThemeService>());
 
@@ -50,83 +53,81 @@ public partial class App : Application
         return services.BuildServiceProvider();
     }
 
-    protected override async void OnStartup(StartupEventArgs e)
+    public override void Initialize() => AvaloniaXamlLoader.Load(this);
+
+    public override void OnFrameworkInitializationCompleted()
     {
-        base.OnStartup(e);
-        var opts = SnapshotOptions.Parse(e.Args);
-        _services = BuildServices(Dispatcher,
-            opts.Snapshot is null ? null : Path.Combine(Path.GetTempPath(), $"modscript-snapshot-{Environment.ProcessId}.json"));
-
-        var theme = _services.GetRequiredService<ThemeService>();
-        if (opts.Theme is { } t) theme.SetMode(t);
-        theme.Apply();
-        var window = _services.GetRequiredService<MainWindow>();
-        window.SourceInitialized += (_, _) => theme.ApplyTitleBar(window);
-        var vm = _services.GetRequiredService<MainViewModel>();
-
-        if (opts.Snapshot is null)
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            MainWindow = window;
-            window.Show();
-            if (opts.Open is not null) await vm.OpenFileAsync(opts.Open);
-            return;
-        }
+            var opts = SnapshotOptions.Parse(desktop.Args ?? []);
+            var settingsPath = opts.Snapshot is null ? null
+                : Path.Combine(Path.GetTempPath(), $"modscript-snapshot-{Guid.NewGuid():N}.json");
+            _services = BuildServices(desktop, settingsPath);
+            var theme = _services.GetRequiredService<ThemeService>();
+            if (opts.Theme is { } mode) theme.SetMode(mode);
 
-        await RunSnapshot(window, vm, opts);
+            var window = _services.GetRequiredService<MainWindow>();
+            var vm = _services.GetRequiredService<MainViewModel>();
+            desktop.MainWindow = window;
+            desktop.ShutdownMode = ShutdownMode.OnMainWindowClose;
+            desktop.Exit += (_, _) =>
+            {
+                _services.Dispose();
+                if (settingsPath is not null) File.Delete(settingsPath);
+            };
+
+            if (opts.Snapshot is not null)
+            {
+                window.WindowStartupLocation = WindowStartupLocation.Manual;
+                window.Position = new PixelPoint(-30000, -30000);
+                window.ShowInTaskbar = false;
+                window.Width = opts.Width;
+                window.Height = opts.Height;
+            }
+            window.Opened += async (_, _) =>
+            {
+                if (opts.Snapshot is not null) await RunSnapshot(desktop, window, vm, opts);
+                else if (opts.Open is not null) await vm.OpenFileAsync(opts.Open);
+            };
+        }
+        base.OnFrameworkInitializationCompleted();
     }
 
-    private async Task RunSnapshot(MainWindow window, MainViewModel vm, SnapshotOptions opts)
+    private async Task RunSnapshot(IClassicDesktopStyleApplicationLifetime desktop, MainWindow window,
+        MainViewModel vm, SnapshotOptions opts)
     {
-        vm.WriteLogFile = false;   // 版面檢查不留下 log 檔（設定存在暫存檔，不影響使用者）
-        window.WindowStartupLocation = WindowStartupLocation.Manual;
-        window.Left = -30000;
-        window.Top = -30000;
-        window.ShowInTaskbar = false;
-        window.Width = opts.Width;
-        window.Height = opts.Height;
-        MainWindow = window;
-        window.Show();
+        var exitCode = 0;
         try
         {
-            if (opts.Open is not null) await vm.OpenFileAsync(opts.Open);
+            vm.WriteLogFile = false;
+            if (opts.Open is not null) await vm.OpenFileAsync(opts.Open, showError: false);
             vm.UseSimulator = opts.Simulator;
             foreach (var line in opts.Breakpoints) vm.Editor.ToggleBreakpoint(line);
             await Task.Delay(500);   // 等即時檢查（400ms 節流）
             if (opts.Run) await vm.RunCommand.Execute();
             if (opts.Step) await vm.StepCommand.Execute();
             await Task.Delay(opts.AfterMs);
-            await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             window.UpdateLayout();
 
-            var content = (FrameworkElement)window.Content;
-            var dpi = VisualTreeHelper.GetDpi(window);
-            var bmp = new RenderTargetBitmap(
-                (int)Math.Ceiling(content.ActualWidth * dpi.DpiScaleX), (int)Math.Ceiling(content.ActualHeight * dpi.DpiScaleY),
-                dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
-            var visual = new DrawingVisual();
-            using (var dc = visual.RenderOpen())
-            {
-                var bounds = new Rect(0, 0, content.ActualWidth, content.ActualHeight);
-                dc.DrawRectangle(window.Background, null, bounds);   // 內容本身沒有背景，先畫視窗背景
-                dc.DrawRectangle(new VisualBrush(content), null, bounds);
-            }
-            bmp.Render(visual);
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(bmp));
+            var content = (Control)window.Content!;
+            var scaling = window.RenderScaling;
+            var pixels = PixelSize.FromSizeWithDpi(content.Bounds.Size, 96 * scaling);
+            using var bitmap = new RenderTargetBitmap(pixels, new Vector(96 * scaling, 96 * scaling));
+            bitmap.Render(content);
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(opts.Snapshot!))!);
-            await using (var fs = File.Create(opts.Snapshot!)) encoder.Save(fs);
+            bitmap.Save(opts.Snapshot!, PngBitmapEncoderOptions.Default);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine(ex.Message);
+            exitCode = 1;
         }
         finally
         {
             await _services!.GetRequiredService<IScriptRunService>().StopAndWaitAsync();
-            Shutdown();
+            desktop.Shutdown(exitCode);
         }
-    }
-
-    protected override void OnExit(ExitEventArgs e)
-    {
-        _services?.Dispose();
-        base.OnExit(e);
     }
 
     private sealed record SnapshotOptions(string? Snapshot, string? Open, bool Simulator, bool Run, bool Step,

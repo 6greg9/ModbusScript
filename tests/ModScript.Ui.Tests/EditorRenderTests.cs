@@ -1,7 +1,9 @@
-using System.Windows;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
-using System.Windows.Threading;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
+using SkiaSharp;
 using ModScript.Language;
 using ModScript.Runtime;
 using ModScript.Ui.Core.Services;
@@ -20,7 +22,7 @@ public class EditorRenderTests
     private static async Task Pump()
     {
         for (int i = 0; i < 3; i++)
-            await Dispatcher.CurrentDispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
     }
 
     /// <summary>取第 line 行、x = 260 的像素顏色。</summary>
@@ -29,31 +31,30 @@ public class EditorRenderTests
         var tv = editor.Editor.TextArea.TextView;
         tv.EnsureVisualLines();
         var y = tv.GetVisualTopByDocumentLine(line) - tv.VerticalOffset + tv.DefaultLineHeight / 2;
-        var p = tv.TranslatePoint(new Point(260, y), editor);
-        var w = (int)editor.ActualWidth;
-        var h = (int)editor.ActualHeight;
-        var bmp = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
-        bmp.Render(editor);
-        var px = new byte[4];
-        bmp.CopyPixels(new Int32Rect((int)p.X, (int)p.Y, 1, 1), px, 4, 0);
-        return Color.FromArgb(px[3], px[2], px[1], px[0]);
+        var p = tv.TranslatePoint(new Point(260, y), editor)!.Value;
+        using var bitmap = new RenderTargetBitmap(PixelSize.FromSize(editor.Bounds.Size, 1));
+        bitmap.Render(editor);
+        using var png = new MemoryStream();
+        bitmap.Save(png, PngBitmapEncoderOptions.Default);
+        png.Position = 0;
+        using var pixels = SKBitmap.Decode(png);
+        var color = pixels.GetPixel((int)p.X, (int)p.Y);
+        return Color.FromArgb(color.Alpha, color.Red, color.Green, color.Blue);
     }
 
-    private static (Window window, ScriptEditor editor, EditorViewModel vm) Show(AppSchedulersHolder s)
+    private static (Window window, ScriptEditor editor, EditorViewModel vm) Show(Infrastructure.AppSchedulers schedulers)
     {
-        var vm = new EditorViewModel(new ScriptCheckService(), s.Value);
+        var vm = new EditorViewModel(new ScriptCheckService(), schedulers);
         vm.Load("connect tcp \"h\"\nhr[0] = 1\nhr[1] = 2\n");
         var editor = new ScriptEditor { ViewModel = vm };
         var window = new Window
         {
             Content = editor, Width = 600, Height = 300,
-            Left = -20000, Top = -20000, ShowInTaskbar = false, WindowStyle = WindowStyle.None,
+            ShowInTaskbar = false,
         };
         window.Show();
         return (window, editor, vm);
     }
-
-    private sealed record AppSchedulersHolder(Infrastructure.AppSchedulers Value);
 
     private static void MarkDone(EditorViewModel vm, int line)
     {
@@ -63,12 +64,12 @@ public class EditorRenderTests
         vm.NotifyVisualsChanged();
     }
 
-    private static readonly Color Done = ((SolidColorBrush)EditorPalette.Light.Done).Color;
+    private static readonly Color Done = ((ISolidColorBrush)EditorPalette.Light.Done).Color;
 
     [Fact]
-    public void LineState_IsDrawn_AndCleared() => OnDispatcher(async s =>
+    public Task LineState_IsDrawn_AndCleared() => OnDispatcher(async s =>
     {
-        var (window, editor, vm) = Show(new AppSchedulersHolder(s));
+        var (window, editor, vm) = Show(s);
         try
         {
             await Pump();
@@ -83,13 +84,13 @@ public class EditorRenderTests
             await Pump();
             Assert.Equal(Colors.White, PixelAt(editor, 2));    // 清掉後畫面也要清掉
         }
-        finally { window.Close(); }
+        finally { window.Close(); vm.Dispose(); }
     });
 
     [Fact]
-    public void EditingAfterRun_ClearsGreenOnScreen() => OnDispatcher(async s =>
+    public Task EditingAfterRun_ClearsGreenOnScreen() => OnDispatcher(async s =>
     {
-        var (window, editor, vm) = Show(new AppSchedulersHolder(s));
+        var (window, editor, vm) = Show(s);
         try
         {
             MarkDone(vm, 2);
@@ -103,13 +104,13 @@ public class EditorRenderTests
             Assert.Equal(Colors.White, PixelAt(editor, 3));
             Assert.Equal(Colors.White, PixelAt(editor, 4));    // 原本的第 3 行移到第 4 行，也不能留綠色
         }
-        finally { window.Close(); }
+        finally { window.Close(); vm.Dispose(); }
     });
 
     [Fact]
-    public void Finished_RemovesGreen_KeepsRed_OnScreen() => OnDispatcher(async s =>
+    public Task Finished_RemovesGreen_KeepsRed_OnScreen() => OnDispatcher(async s =>
     {
-        var (window, editor, vm) = Show(new AppSchedulersHolder(s));
+        var (window, editor, vm) = Show(s);
         try
         {
             MarkDone(vm, 2);
@@ -123,9 +124,9 @@ public class EditorRenderTests
             vm.NotifyVisualsChanged();
             await Pump();
             Assert.Equal(Colors.White, PixelAt(editor, 2));                                  // 綠色消失
-            Assert.Equal(((SolidColorBrush)EditorPalette.Light.Failed).Color, PixelAt(editor, 3));   // 紅色留著
+            Assert.Equal(((ISolidColorBrush)EditorPalette.Light.Failed).Color, PixelAt(editor, 3));   // 紅色留著
         }
-        finally { window.Close(); }
+        finally { window.Close(); vm.Dispose(); }
     });
 
     private static void MarkDoneAlso(EditorViewModel vm, int line)

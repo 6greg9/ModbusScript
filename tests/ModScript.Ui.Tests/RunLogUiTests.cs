@@ -50,7 +50,7 @@ public class RunLogUiTests : IDisposable
     }
 
     [Fact]
-    public void Vm_LogSettings_LoadAndPersist() => OnDispatcher(s =>
+    public Task Vm_LogSettings_LoadAndPersist() => OnDispatcher(s =>
     {
         var settings = new FakeSettings(new AppSettings { WriteLogFile = true, LogIncludesPackets = true });
         var vm = VmFixture.Create(s, settings: settings).Vm;
@@ -68,7 +68,7 @@ public class RunLogUiTests : IDisposable
     });
 
     [Fact]
-    public void Vm_Run_ShowsLogFile_AndExportsOutput() => OnDispatcher(async s =>
+    public Task Vm_Run_ShowsLogFile_AndExportsOutput() => OnDispatcher(async s =>
     {
         var f = VmFixture.Create(s, settings: new FakeSettings(new AppSettings { WriteLogFile = true }));
         var vm = f.Vm;
@@ -91,12 +91,12 @@ public class RunLogUiTests : IDisposable
         Assert.Contains(lines, l => l.EndsWith("完成"));
         Assert.Contains("已匯出", vm.StatusText);
 
-        vm.OpenLogFolderCommand.Execute(null);
+        await vm.OpenLogFolderCommand.ExecuteAsync(null);
         Assert.Equal(new[] { _dir }, f.Dialogs.OpenedFolders);
     });
 
     [Fact]
-    public void Vm_UnwritableLog_WarnsOnce_AndRuns() => OnDispatcher(async s =>
+    public Task Vm_UnwritableLog_WarnsOnce_AndRuns() => OnDispatcher(async s =>
     {
         var f = VmFixture.Create(s, settings: new FakeSettings(new AppSettings { WriteLogFile = true }));
         var vm = f.Vm;
@@ -112,7 +112,7 @@ public class RunLogUiTests : IDisposable
     });
 
     [Fact]
-    public void Vm_LogDisabled_WritesNothing() => OnDispatcher(async s =>
+    public Task Vm_LogDisabled_WritesNothing() => OnDispatcher(async s =>
     {
         var f = VmFixture.Create(s);                            // FakeSettings 預設不寫 log
         f.Vm.LogDirectory = _dir;

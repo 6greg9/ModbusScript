@@ -1,0 +1,261 @@
+<Window x:Class="ModScript.Ui.Views.MainWindow"
+        xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:infra="using:ModScript.Ui.Infrastructure"
+        xmlns:vm="clr-namespace:ModScript.Ui.ViewModels"
+        xmlns:ed="clr-namespace:ModScript.Ui.Editor"
+        xmlns:core="clr-namespace:ModScript.Ui.Core.Models;assembly=ModScript.Ui.Core"
+        xmlns:svc="clr-namespace:ModScript.Ui.Core.Services;assembly=ModScript.Ui.Core"
+        x:DataType="vm:MainViewModel"
+        Title="{Binding Title}" Width="1440" Height="900" MinWidth="900" MinHeight="560"
+        Background="{DynamicResource WindowBack}" Foreground="{DynamicResource Text}" FontFamily="{StaticResource UiFont}"
+        UseLayoutRounding="True">
+
+    <Window.KeyBindings>
+        <KeyBinding Gesture="F5" Command="{Binding RunCommand}" />
+        <KeyBinding Gesture="F10" Command="{Binding StepCommand}" />
+        <KeyBinding Gesture="F6" Command="{Binding PauseCommand}" />
+        <KeyBinding Gesture="Shift+F5" Command="{Binding StopCommand}" />
+        <KeyBinding Gesture="Ctrl+N" Command="{Binding NewCommand}" />
+        <KeyBinding Gesture="Ctrl+O" Command="{Binding OpenCommand}" />
+        <KeyBinding Gesture="Ctrl+S" Command="{Binding SaveCommand}" />
+        <KeyBinding Gesture="Ctrl+Shift+S" Command="{Binding SaveAsCommand}" />
+    </Window.KeyBindings>
+
+    <Window.Resources>
+        <infra:EnumMatchConverter x:Key="EnumMatch" />
+
+        <!-- 封包群組 -->
+        <DataTemplate x:Key="PacketGroupTemplate" DataType="{x:Type core:PacketGroup}" x:DataType="core:PacketGroup">
+            <StackPanel Margin="6,3,6,3">
+                <Border Classes="packetHeader" Classes.wait="{Binding IsWait}" Classes.failed="{Binding HasException}" DoubleTapped="OnPacketDoubleTapped" CornerRadius="4" Padding="6,4" Cursor="Hand"
+                        ToolTip.Tip="雙擊跳到這一行">
+                    <DockPanel LastChildFill="True">
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding TimeText}" Foreground="{DynamicResource MutedText}"
+                                   FontSize="11" VerticalAlignment="Center" Margin="8,0,0,0" />
+                        <ToggleButton DockPanel.Dock="Left" IsChecked="{Binding IsExpanded}" Width="18" Height="18" Margin="0,0,4,0"
+                                      IsVisible="{Binding IsWait}"
+                                      Classes="chevron" ToolTip.Tip="展開 / 收合輪詢封包">
+                            <Grid>
+                                <TextBlock Text="▸" IsVisible="{Binding !IsExpanded}" />
+                                <TextBlock Text="▾" IsVisible="{Binding IsExpanded}" />
+                            </Grid>
+                        </ToggleButton>
+                        <TextBlock DockPanel.Dock="Left" Text="{Binding Line, StringFormat='L{0}'}" FontWeight="SemiBold" Foreground="{DynamicResource Accent}"
+                                   MinWidth="36" VerticalAlignment="Center" FontFamily="{StaticResource MonoFont}" FontSize="12" />
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding Summary}" Foreground="{DynamicResource WarningText}" FontWeight="SemiBold"
+                                   FontSize="12" VerticalAlignment="Center" Margin="8,0,0,0" />
+                        <TextBlock Text="{Binding LineText}" FontFamily="{StaticResource MonoFont}" FontSize="12" TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" Foreground="{DynamicResource Text}" />
+                    </DockPanel>
+                </Border>
+                <ItemsControl ItemsSource="{Binding Transactions}" Margin="22,2,0,0"
+                              IsVisible="{Binding ShowTransactions}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="{x:Type core:PacketTransaction}" x:DataType="core:PacketTransaction">
+                            <Grid Margin="0,1" Classes="packetTransaction">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="28" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition />
+                                    <RowDefinition />
+                                </Grid.RowDefinitions>
+                                <TextBlock Text="TX" Foreground="{DynamicResource TxText}" FontWeight="SemiBold" />
+                                <TextBlock Grid.Column="1" Text="{Binding TxHex}" TextWrapping="Wrap" />
+                                <TextBlock Classes="packetRx" Classes.failed="{Binding IsException}" Grid.Row="1" Text="RX" FontWeight="SemiBold"
+                                           IsVisible="{Binding HasRx}" />
+                                <TextBlock Classes.failed="{Binding IsException}" Grid.Row="1" Grid.Column="1" Text="{Binding RxHex}" IsVisible="{Binding HasRx}" TextWrapping="Wrap" />
+                                <TextBlock Grid.Row="1" Grid.Column="2" Text="{Binding ElapsedText}" Foreground="{DynamicResource MutedText}"
+                                           Margin="10,0,0,0" FontFamily="{StaticResource UiFont}" FontSize="11" VerticalAlignment="Center" />
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </DataTemplate>
+
+        <!-- 輸出 -->
+        <DataTemplate x:Key="OutputTemplate" DataType="{x:Type core:OutputEntry}" x:DataType="core:OutputEntry">
+            <Grid Margin="8,1">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="72" />
+                    <ColumnDefinition Width="44" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="{Binding TimeText}" Foreground="{DynamicResource MutedText}" FontFamily="{StaticResource MonoFont}" FontSize="12" />
+                <TextBlock Grid.Column="1" Text="{Binding LineText}" Foreground="{DynamicResource Accent}" FontFamily="{StaticResource MonoFont}" FontSize="12" />
+                <TextBlock Classes.info="{Binding Kind, Converter={StaticResource EnumMatch}, ConverterParameter={x:Static core:OutputKind.Info}}"
+                           Classes.warning="{Binding Kind, Converter={StaticResource EnumMatch}, ConverterParameter={x:Static core:OutputKind.Warning}}"
+                           Classes.failed="{Binding Kind, Converter={StaticResource EnumMatch}, ConverterParameter={x:Static core:OutputKind.Error}}" Grid.Column="2" Text="{Binding Message}" FontFamily="{StaticResource MonoFont}" FontSize="12" TextWrapping="Wrap" />
+            </Grid>
+        </DataTemplate>
+
+        <!-- 問題 -->
+        <DataTemplate x:Key="ProblemTemplate" DataType="{x:Type vm:ProblemItem}" x:DataType="vm:ProblemItem">
+            <Grid Margin="8,2">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="22" />
+                    <ColumnDefinition Width="64" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Classes="diagnosticIcon" Classes.failed="{Binding IsError}" Text="●" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Text="{Binding Code}" Foreground="{DynamicResource MutedText}" FontFamily="{StaticResource MonoFont}" FontSize="12" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="2" Text="{Binding Message}" FontSize="12.5" TextWrapping="Wrap" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="3" Text="{Binding Location}" Foreground="{DynamicResource MutedText}" FontFamily="{StaticResource MonoFont}" FontSize="12" Margin="12,0,4,0" VerticalAlignment="Center" />
+            </Grid>
+        </DataTemplate>
+    </Window.Resources>
+
+    <DockPanel Background="{DynamicResource WindowBack}">
+        <!-- ───────── 工具列 ───────── -->
+        <Border DockPanel.Dock="Top" Background="{DynamicResource ToolbarBack}" BorderBrush="{DynamicResource PanelBorder}" BorderThickness="0,0,0,1" Padding="8,6">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Classes="toolButton" Command="{Binding CycleThemeCommand}"
+                        ToolTip.Tip="切換主題：跟隨系統 → 淺色 → 深色">
+                    <TextBlock Text="{Binding ThemeLabel}" />
+                </Button>
+                <WrapPanel Orientation="Horizontal">
+                    <Button Classes="toolButton" Command="{Binding NewCommand}" ToolTip.Tip="新增（Ctrl+N）">
+                        <TextBlock Text="新增" />
+                    </Button>
+                    <Button Classes="toolButton" Command="{Binding OpenCommand}" ToolTip.Tip="開啟（Ctrl+O）">
+                        <TextBlock Text="開啟" />
+                    </Button>
+                    <Button Classes="toolButton" Command="{Binding SaveCommand}" ToolTip.Tip="儲存（Ctrl+S）">
+                        <TextBlock Text="儲存" />
+                    </Button>
+
+                    <Border Classes="toolSeparator" />
+
+                    <Button x:Name="RunButton" Classes="toolButton run" Command="{Binding RunCommand}" ToolTip.Tip="執行 / 繼續（F5）">
+                        <TextBlock Text="執行" FontWeight="SemiBold" />
+                    </Button>
+                    <Button Classes="toolButton" Command="{Binding StepCommand}" ToolTip.Tip="單步（F10）">
+                        <TextBlock Text="單步" />
+                    </Button>
+                    <Button Classes="toolButton" Command="{Binding PauseCommand}" ToolTip.Tip="暫停（F6）：目前這行完成後停下">
+                        <TextBlock Text="暫停" />
+                    </Button>
+                    <Button Classes="toolButton" Command="{Binding StopCommand}" ToolTip.Tip="停止（Shift+F5）：會執行 finally">
+                        <TextBlock Text="停止" />
+                    </Button>
+
+                    <Border Classes="toolSeparator" />
+
+                    <Button x:Name="FormatButton" Classes="toolButton" Click="OnFormatClick" IsEnabled="{Binding IsIdle}" ToolTip.Tip="格式化（Ctrl+Shift+F）">
+                        <TextBlock Text="格式化" />
+                    </Button>
+                    <Button Classes="toolButton" Command="{Binding Editor.ClearBreakpointsCommand}" ToolTip.Tip="清除所有斷點">
+                        <TextBlock Text="清除斷點" />
+                    </Button>
+                    <CheckBox Classes="toolCheck" IsChecked="{Binding Editor.FollowExecution}" Content="跟隨執行" ToolTip.Tip="執行時自動捲動到目前的行" />
+                    <CheckBox Classes="toolCheck" IsChecked="{Binding UseSimulator}" IsEnabled="{Binding IsIdle}" Content="模擬裝置"
+                              ToolTip.Tip="使用記憶體內的模擬裝置，不連線到真實 PLC" />
+                    <Border Classes="toolSeparator" />
+                    <CheckBox Classes="toolCheck" IsChecked="{Binding WriteLogFile}" IsEnabled="{Binding IsIdle}" Content="寫入 log"
+                              ToolTip.Tip="執行時把輸出寫進執行檔旁 logs 資料夾的檔案（每次執行一個檔，保留 30 天）" />
+                    <CheckBox Classes="toolCheck" IsChecked="{Binding LogIncludesPackets}" IsEnabled="{Binding CanChangeLogPackets}" Content="含封包"
+                              ToolTip.Tip="log 檔加上 TX / RX 封包與 wait 輪詢（檔案會大很多）" />
+                    <Button Classes="toolButton" Command="{Binding OpenLogFolderCommand}" ToolTip.Tip="在檔案管理員開啟 log 資料夾">
+                        <TextBlock Text="log 資料夾" />
+                    </Button>
+                </WrapPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- ───────── 狀態列 ───────── -->
+        <Border DockPanel.Dock="Bottom" Background="{DynamicResource ToolbarBack}" BorderBrush="{DynamicResource PanelBorder}" BorderThickness="0,1,0,0" Padding="12,4">
+            <DockPanel Classes="statusBar">
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                    <TextBlock Text="{Binding Packets.Summary}" Margin="0,0,18,0" />
+                    <TextBlock Text="{Binding ElapsedText}" Margin="0,0,18,0" FontFamily="{StaticResource MonoFont}" />
+                    <TextBlock x:Name="CaretText" Text="行 1，欄 1" />
+                </StackPanel>
+                <Ellipse DockPanel.Dock="Left" Classes="stateDot"
+                         Classes.running="{Binding RunState, Converter={StaticResource EnumMatch}, ConverterParameter={x:Static svc:RunState.Running}}"
+                         Classes.paused="{Binding RunState, Converter={StaticResource EnumMatch}, ConverterParameter={x:Static svc:RunState.Paused}}"
+                         Classes.stopping="{Binding RunState, Converter={StaticResource EnumMatch}, ConverterParameter={x:Static svc:RunState.Stopping}}" Width="9" Height="9" Margin="0,0,8,0" VerticalAlignment="Center" />
+                <TextBlock DockPanel.Dock="Left" Text="{Binding StateText}" FontWeight="SemiBold" Foreground="{DynamicResource Text}" Margin="0,0,12,0" />
+                <TextBlock Text="{Binding StatusText}" TextTrimming="CharacterEllipsis" />
+            </DockPanel>
+        </Border>
+
+        <!-- ───────── 主要區域 ───────── -->
+        <Grid Margin="8">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" MinHeight="200" />
+                <RowDefinition Height="8" />
+                <RowDefinition Height="230" MinHeight="90" />
+            </Grid.RowDefinitions>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="3*" MinWidth="380" />
+                <ColumnDefinition Width="8" />
+                <ColumnDefinition Width="2*" MinWidth="280" />
+            </Grid.ColumnDefinitions>
+
+            <!-- 編輯器 -->
+            <Border Classes="panel">
+                <DockPanel>
+                    <Border DockPanel.Dock="Top" Classes="panelHeader">
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource MutedText}"
+                                       Text="F5 執行 · F10 單步 · F9 斷點 · Shift+F5 停止" />
+                            <TextBlock Classes="panelTitle" Text="{Binding DocumentName}" />
+                        </DockPanel>
+                    </Border>
+                    <ed:ScriptEditor x:Name="ScriptEditor" ViewModel="{Binding Editor}" IsDark="{Binding IsDarkTheme}" />
+                </DockPanel>
+            </Border>
+
+            <GridSplitter Grid.Column="1" Classes="splitter" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" />
+
+            <!-- 封包 -->
+            <Border Grid.Column="2" Classes="panel">
+                <DockPanel>
+                    <Border DockPanel.Dock="Top" Classes="panelHeader">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                <CheckBox Content="自動捲動" IsChecked="{Binding Packets.AutoScroll}" VerticalAlignment="Center" FontSize="12" Margin="0,0,8,0" />
+                                <Button Classes="smallButton" Content="清除" Command="{Binding Packets.ClearCommand}" />
+                            </StackPanel>
+                            <TextBlock DockPanel.Dock="Left" Classes="panelTitle" Text="封包" />
+                            <TextBlock Text="依行號分組 · wait 輪詢收合" Foreground="{DynamicResource MutedText}" FontSize="11.5" VerticalAlignment="Center" Margin="10,0,0,0" />
+                        </DockPanel>
+                    </Border>
+                    <ListBox x:Name="PacketList" Classes="plainList"
+                             ItemsSource="{Binding Packets.Groups}" ItemTemplate="{StaticResource PacketGroupTemplate}"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
+                </DockPanel>
+            </Border>
+
+            <GridSplitter Grid.Row="1" Grid.ColumnSpan="3" Classes="splitter" ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" />
+
+            <!-- 輸出 / 問題 -->
+            <Border Grid.Row="2" Grid.ColumnSpan="3" Classes="panel">
+                <TabControl SelectedIndex="{Binding SelectedBottomTab}">
+                    <TabItem Header="輸出">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" VerticalAlignment="Top" Margin="4">
+                                <Button Classes="smallButton" Content="清除" Command="{Binding Output.ClearCommand}" />
+                                <Button Classes="smallButton" Content="匯出" Command="{Binding ExportOutputCommand}" Margin="0,4,0,0"
+                                        ToolTip.Tip="把目前的輸出存成檔案" />
+                            </StackPanel>
+                            <ListBox x:Name="OutputList" Classes="plainList"
+                                     ItemsSource="{Binding Output.Entries}" ItemTemplate="{StaticResource OutputTemplate}"
+                                     DoubleTapped="OnOutputDoubleTapped" />
+                        </DockPanel>
+                    </TabItem>
+                    <TabItem Header="{Binding Problems.Header}">
+                        <ListBox x:Name="ProblemList" Classes="plainList"
+                                 ItemsSource="{Binding Problems.Items}" ItemTemplate="{StaticResource ProblemTemplate}"
+                                 DoubleTapped="OnProblemDoubleTapped" />
+                    </TabItem>
+                </TabControl>
+            </Border>
+        </Grid>
+    </DockPanel>
+</Window>

@@ -1,10 +1,13 @@
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Input;
-using System.Windows.Media;
-using ICSharpCode.AvalonEdit.CodeCompletion;
-using ICSharpCode.AvalonEdit.Document;
-using ICSharpCode.AvalonEdit.Editing;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Markup.Xaml.MarkupExtensions;
+using Avalonia.Media;
+using AvaloniaEdit.CodeCompletion;
+using AvaloniaEdit.Document;
+using AvaloniaEdit.Editing;
 using ModScript.Language.Completion;
 
 namespace ModScript.Ui.Editor;
@@ -17,13 +20,13 @@ internal sealed class ScriptCompletionData(CompletionItem item) : ICompletionDat
 
     public CompletionItem Item { get; } = item;
     public string Text => Item.Text;
-    public ImageSource? Image => null;
+    public IImage? Image => null;
     public double Priority => 0;
     public object Description => Item.Description;
 
     public object Content => _content ??= BuildContent();
 
-    private UIElement BuildContent()
+    private Control BuildContent()
     {
         // AvalonEdit 把內容放在水平 StackPanel 裡，不會撐滿：用固定寬度讓種類標籤靠右
         var grid = new Grid { Width = ItemWidth, Margin = new Thickness(6, 2, 6, 2) };
@@ -31,15 +34,15 @@ internal sealed class ScriptCompletionData(CompletionItem item) : ICompletionDat
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var name = new TextBlock { Text = Item.Text, VerticalAlignment = VerticalAlignment.Center };
-        name.SetResourceReference(TextBlock.FontFamilyProperty, "MonoFont");
-        name.SetResourceReference(TextBlock.ForegroundProperty, "Text");
+        name[!TextBlock.FontFamilyProperty] = new DynamicResourceExtension("MonoFont");
+        name[!TextBlock.ForegroundProperty] = new DynamicResourceExtension("Text");
 
         var kind = new TextBlock
         {
             Text = KindLabel(Item.Kind), FontSize = 11, Margin = new Thickness(12, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Center,
         };
-        kind.SetResourceReference(TextBlock.ForegroundProperty, "MutedText");
+        kind[!TextBlock.ForegroundProperty] = new DynamicResourceExtension("MutedText");
         Grid.SetColumn(kind, 1);
 
         grid.Children.Add(name);
@@ -74,41 +77,39 @@ internal sealed class ScriptCompletionWindow : CompletionWindow
         Width = ScriptCompletionData.ItemWidth + 60;   // 項目寬度 + AvalonEdit 的圖示欄、邊距與捲軸
         CloseWhenCaretAtBeginning = true;
         CompletionList.IsFiltering = false;   // 篩選與排序由 ScriptCompletion 負責
-        SetResourceReference(BackgroundProperty, "PanelBack");
-        SetResourceReference(BorderBrushProperty, "PanelBorder");
-        SetResourceReference(ForegroundProperty, "Text");
-        // 不套用 PlainList：它設定的 VirtualizationMode 在清單量測後不能再變（主題資源晚到時會丟例外）
-        var list = CompletionList.ListBox;
-        list.Background = Brushes.Transparent;
-        list.BorderThickness = new Thickness(0);
-        ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
-        list.SetResourceReference(ForegroundProperty, "Text");
-        list.SetResourceReference(ItemsControl.ItemContainerStyleProperty, "PlainItem");
+        CompletionList.CompletionAcceptKeys = [Key.Tab];
     }
 
     public IReadOnlyList<CompletionItem> Items =>
         CompletionList.CompletionData.OfType<ScriptCompletionData>().Select(d => d.Item).ToList();
 
-    public CompletionItem? SelectedItem => (CompletionList.SelectedItem as ScriptCompletionData)?.Item;
-
     /// <summary>換上新的候選（依 ScriptCompletion 的順序）並選第一個。</summary>
     public void SetItems(IReadOnlyList<CompletionItem> items)
     {
+        var rows = items.Select(i => new ScriptCompletionData(i)).ToArray();
         var data = CompletionList.CompletionData;
         data.Clear();
-        foreach (var i in items) data.Add(new ScriptCompletionData(i));
-        if (data.Count > 0)
+        foreach (var row in rows) data.Add(row);
+
+        var list = CompletionList.ListBox;
+        if (!list.Classes.Contains("plainList"))
         {
-            CompletionList.ListBox.SelectedIndex = 0;
-            CompletionList.ListBox.ScrollIntoView(CompletionList.ListBox.SelectedItem);
+            list.Classes.Add("plainList");
+            list[!TemplatedControl.BackgroundProperty] = new DynamicResourceExtension("PanelBack");
+            list[!TemplatedControl.BorderBrushProperty] = new DynamicResourceExtension("PanelBorder");
+            list[!TemplatedControl.ForegroundProperty] = new DynamicResourceExtension("Text");
+            list.BorderThickness = new Thickness(1);
         }
+        list.ItemsSource = rows;
+        list.SelectedIndex = 0;
+        list.ScrollIntoView(0);
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
         if (e.Key == Key.Enter)
         {
-            Close();          // 不標成 Handled：編輯器照常換行
+            Hide();          // 不標成 Handled：編輯器照常換行
             return;
         }
         base.OnKeyDown(e);

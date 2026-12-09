@@ -7,18 +7,18 @@ public sealed record AppSchedulers(IScheduler Ui, IScheduler Background);
 
 public enum SaveChoice { Save, Discard, Cancel }
 
-/// <summary>對話框（ViewModel 不直接碰 WPF 視窗）。</summary>
+/// <summary>對話框（ViewModel 透過此介面使用桌面對話框）。</summary>
 public interface IDialogService
 {
-    string? PickOpenFile();
-    string? PickSaveFile(string? currentPath);
-    SaveChoice AskSaveChanges(string documentName);
-    bool Confirm(string message);
-    void ShowError(string message);
+    Task<string?> PickOpenFileAsync();
+    Task<string?> PickSaveFileAsync(string? currentPath);
+    Task<SaveChoice> AskSaveChangesAsync(string documentName);
+    Task<bool> ConfirmAsync(string message);
+    Task ShowErrorAsync(string message);
 
     /// <summary>選擇匯出輸出的檔案（.log / .txt）。</summary>
-    string? PickExportFile(string defaultFileName);
+    Task<string?> PickExportFileAsync(string defaultFileName);
 
     /// <summary>在檔案總管開啟資料夾。</summary>
-    void OpenFolder(string path);
+    Task OpenFolderAsync(string path);
 }

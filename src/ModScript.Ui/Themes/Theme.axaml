@@ -1,0 +1,125 @@
+<Styles xmlns="https://github.com/avaloniaui">
+    <Style Selector="Button.toolButton, Button.smallButton, ToggleButton.chevron">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.toolButton">
+        <Setter Property="Padding" Value="9,4" />
+        <Setter Property="MinHeight" Value="32" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.run:not(:disabled) TextBlock">
+        <Setter Property="Foreground" Value="{DynamicResource RunGreen}" />
+    </Style>
+    <Style Selector="Button.toolButton:disabled /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector="TabControl TabItem">
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Button.smallButton">
+        <Setter Property="Padding" Value="8,3" />
+        <Setter Property="MinHeight" Value="24" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="ToggleButton.chevron">
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Border.toolSeparator">
+        <Setter Property="Width" Value="1" />
+        <Setter Property="Height" Value="19" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Margin" Value="6,0" />
+        <Setter Property="Background" Value="{DynamicResource PanelBorder}" />
+    </Style>
+    <Style Selector="CheckBox.toolCheck">
+        <Setter Property="Margin" Value="6,0" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Border.panel">
+        <Setter Property="BorderBrush" Value="{DynamicResource PanelBorder}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Background" Value="{DynamicResource PanelBack}" />
+        <Setter Property="CornerRadius" Value="5" />
+        <Setter Property="ClipToBounds" Value="True" />
+    </Style>
+    <Style Selector="Border.panelHeader">
+        <Setter Property="Background" Value="{DynamicResource HeaderBack}" />
+        <Setter Property="Padding" Value="10,6" />
+        <Setter Property="BorderBrush" Value="{DynamicResource PanelBorder}" />
+        <Setter Property="BorderThickness" Value="0,0,0,1" />
+    </Style>
+    <Style Selector="TextBlock.panelTitle">
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    </Style>
+    <Style Selector="GridSplitter.splitter">
+        <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="GridSplitter.splitter:pointerover">
+        <Setter Property="Background" Value="{DynamicResource PanelBorder}" />
+    </Style>
+    <Style Selector=":is(ListBox).plainList">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
+    </Style>
+    <Style Selector=":is(ListBox).plainList ListBoxItem">
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    </Style>
+    <Style Selector=":is(ListBox).plainList ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource ListHover}" />
+    </Style>
+    <Style Selector=":is(ListBox).plainList ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource ListSelected}" />
+    </Style>
+    <Style Selector="Border.packetHeader">
+        <Setter Property="Background" Value="{DynamicResource GroupBack}" />
+    </Style>
+    <Style Selector="Border.packetHeader.wait">
+        <Setter Property="Background" Value="{DynamicResource GroupWaitBack}" />
+    </Style>
+    <Style Selector="Border.packetHeader.failed">
+        <Setter Property="Background" Value="{DynamicResource GroupErrorBack}" />
+    </Style>
+    <Style Selector="Grid.packetTransaction TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="DockPanel.statusBar TextBlock">
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="Foreground" Value="{DynamicResource MutedText}" />
+    </Style>
+    <Style Selector="TextBlock.packetRx">
+        <Setter Property="Foreground" Value="{DynamicResource RxText}" />
+    </Style>
+    <Style Selector="TextBlock.info">
+        <Setter Property="Foreground" Value="{DynamicResource MutedText}" />
+    </Style>
+    <Style Selector="TextBlock.warning, TextBlock.diagnosticIcon">
+        <Setter Property="Foreground" Value="{DynamicResource WarningText}" />
+    </Style>
+    <Style Selector="TextBlock.failed">
+        <Setter Property="Foreground" Value="{DynamicResource ErrorText}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Ellipse.stateDot">
+        <Setter Property="Fill" Value="{DynamicResource StateIdle}" />
+    </Style>
+    <Style Selector="Ellipse.stateDot.running">
+        <Setter Property="Fill" Value="{DynamicResource RunGreen}" />
+    </Style>
+    <Style Selector="Ellipse.stateDot.paused">
+        <Setter Property="Fill" Value="{DynamicResource Accent}" />
+    </Style>
+    <Style Selector="Ellipse.stateDot.stopping">
+        <Setter Property="Fill" Value="{DynamicResource StopRed}" />
+    </Style>
+</Styles>

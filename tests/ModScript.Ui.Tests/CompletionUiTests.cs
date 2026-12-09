@@ -1,8 +1,13 @@
-using System.Windows;
-using System.Windows.Input;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
-using System.Windows.Threading;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Input.Raw;
+using Avalonia.Media;
+using Avalonia.Styling;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using ModScript.Ui.Core.Services;
 using ModScript.Ui.Editor;
 using ModScript.Ui.ViewModels;
@@ -16,7 +21,7 @@ public class CompletionUiTests
     private static async Task Pump()
     {
         for (int i = 0; i < 3; i++)
-            await Dispatcher.CurrentDispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
     }
 
     private static (Window window, ScriptEditor editor) Show(Infrastructure.AppSchedulers s, string text)
@@ -27,9 +32,10 @@ public class CompletionUiTests
         var window = new Window
         {
             Content = editor, Width = 700, Height = 400,
-            Left = -20000, Top = -20000, ShowInTaskbar = false, WindowStyle = WindowStyle.None,
+            ShowInTaskbar = false,
         };
         window.Show();
+        editor.Editor.TextArea.Focus();
         editor.Editor.CaretOffset = editor.Editor.Document.TextLength;
         return (window, editor);
     }
@@ -39,25 +45,13 @@ public class CompletionUiTests
         foreach (var c in text) editor.Editor.TextArea.PerformTextInput(c.ToString());
     }
 
-    /// <summary>模擬按鍵：先送 PreviewKeyDown（補全視窗在這裡攔截），回傳是否被處理。</summary>
-    private static bool Press(ScriptEditor editor, Key key)
-    {
-        var area = editor.Editor.TextArea;
-        var args = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(area)!, 0, key)
-        {
-            RoutedEvent = Keyboard.PreviewKeyDownEvent,
-        };
-        area.RaiseEvent(args);
-        return args.Handled;
-    }
-
     private static List<string> Shown(ScriptEditor editor) =>
         editor.CompletionPopup?.Items.Select(i => i.Text).ToList() ?? [];
 
     private const string Head = "connect tcp \"h\"\n";
 
     [Fact]
-    public void TypingOpens_Filters_AndTabInserts() => OnDispatcher(async s =>
+    public Task TypingOpens_Filters_AndTabInserts() => OnDispatcher(async s =>
     {
         var (window, editor) = Show(s, Head);
         try
@@ -75,32 +69,32 @@ public class CompletionUiTests
             editor.Editor.Document.Text = Head;
             editor.Editor.CaretOffset = Head.Length;
             Type(editor, "rep");
-            Assert.True(Press(editor, Key.Tab));                // Tab 確認
+            window.KeyPressQwerty(PhysicalKey.Tab, RawInputModifiers.None);                // Tab 確認
             await Pump();
             Assert.Null(editor.CompletionPopup);
             Assert.Equal(Head + "repeat", editor.Editor.Document.Text);
         }
-        finally { window.Close(); }
+        finally { window.Close(); editor.ViewModel?.Dispose(); }
     });
 
     [Fact]
-    public void Enter_ClosesList_AndIsLeftForNewline() => OnDispatcher(async s =>
+    public Task Enter_ClosesList_AndIsLeftForNewline() => OnDispatcher(async s =>
     {
         var (window, editor) = Show(s, Head);
         try
         {
             Type(editor, "de");
             Assert.NotNull(editor.CompletionPopup);
-            Assert.False(Press(editor, Key.Enter));             // 沒有被清單吃掉，編輯器會照常換行
+            window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
             await Pump();
             Assert.Null(editor.CompletionPopup);
-            Assert.Equal(Head + "de", editor.Editor.Document.Text);   // 沒有插入候選
+            Assert.Equal(Head + "de\n", editor.Editor.Document.Text.Replace("\r\n", "\n"));
         }
-        finally { window.Close(); }
+        finally { window.Close(); editor.ViewModel?.Dispose(); }
     });
 
     [Fact]
-    public void SpaceAfterOption_OpensKeys_NonWordCharCloses() => OnDispatcher(async s =>
+    public Task SpaceAfterOption_OpensKeys_NonWordCharCloses() => OnDispatcher(async s =>
     {
         var (window, editor) = Show(s, Head);
         try
@@ -119,11 +113,11 @@ public class CompletionUiTests
             Assert.Null(editor.CompletionPopup);
             Assert.EndsWith("option byteorder = C ", editor.Editor.Document.Text);
         }
-        finally { window.Close(); }
+        finally { window.Close(); editor.ViewModel?.Dispose(); }
     });
 
     [Fact]
-    public void ColonAfterAddress_OpensTypes() => OnDispatcher(async s =>
+    public Task ColonAfterAddress_OpensTypes() => OnDispatcher(async s =>
     {
         var (window, editor) = Show(s, Head);
         try
@@ -131,15 +125,15 @@ public class CompletionUiTests
             Type(editor, "let t = hr[4]:");
             Assert.Equal(new[] { "u16", "i16", "u32", "i32", "f32", "f64", "ascii" }, Shown(editor));
             Type(editor, "f");
-            Assert.True(Press(editor, Key.Tab));
+            window.KeyPressQwerty(PhysicalKey.Tab, RawInputModifiers.None);
             await Pump();
             Assert.EndsWith("hr[4]:f32", editor.Editor.Document.Text);
         }
-        finally { window.Close(); }
+        finally { window.Close(); editor.ViewModel?.Dispose(); }
     });
 
     [Fact]
-    public void NoAutoOpen_InCommentsMidWordOrReadOnly_CtrlSpaceForces() => OnDispatcher(async s =>
+    public Task NoAutoOpen_InCommentsMidWordOrReadOnly_CtrlSpaceForces() => OnDispatcher(async s =>
     {
         var (window, editor) = Show(s, Head);
         try
@@ -154,45 +148,43 @@ public class CompletionUiTests
 
             editor.Editor.Document.Text = Head;
             editor.Editor.CaretOffset = Head.Length;
-            editor.ShowCompletion(explicitRequest: true);        // Ctrl+Space 呼叫的就是這個
+            window.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.Control);
             Assert.Contains("connect", Shown(editor));
-            editor.CompletionPopup!.Close();
+            editor.CompletionPopup!.Hide();
             await Pump();
 
             editor.Editor.IsReadOnly = true;                     // 執行中
             editor.ShowCompletion(explicitRequest: true);
             Assert.Null(editor.CompletionPopup);
         }
-        finally { window.Close(); }
+        finally { window.Close(); editor.ViewModel?.Dispose(); }
     });
 
     [Fact]
-    public void DarkTheme_ListUsesThemeColors() => OnDispatcher(async s =>
+    public Task DarkTheme_ListUsesThemeColors() => OnDispatcher(async s =>
     {
         var (window, editor) = Show(s, Head);
         try
         {
+            window.RequestedThemeVariant = ThemeVariant.Dark;
             Type(editor, "w");
             var popup = editor.CompletionPopup!;
-            _ = System.IO.Packaging.PackUriHelper.UriSchemePack;
-            popup.Resources.MergedDictionaries.Add((ResourceDictionary)Application.LoadComponent(
-                new Uri("/ModScript.Ui;component/Themes/Colors.Dark.xaml", UriKind.Relative)));
-            popup.Resources.MergedDictionaries.Add((ResourceDictionary)Application.LoadComponent(
-                new Uri("/ModScript.Ui;component/Themes/Theme.xaml", UriKind.Relative)));
             await Pump();
 
-            var dark = popup.Resources;
-            Assert.Equal(((SolidColorBrush)dark["PanelBack"]).Color, ((SolidColorBrush)popup.Background).Color);
-            Assert.Equal(((SolidColorBrush)dark["PanelBorder"]).Color, ((SolidColorBrush)popup.BorderBrush).Color);
-
-            // 選中的第一列畫成主題的 ListSelected（不是系統的淺藍）
+            Color ThemeColor(string key)
+            {
+                Assert.True(window.TryFindResource(key, ThemeVariant.Dark, out var value));
+                return Assert.IsAssignableFrom<ISolidColorBrush>(value).Color;
+            }
             var list = popup.CompletionList.ListBox;
-            var item = (FrameworkElement)list.ItemContainerGenerator.ContainerFromIndex(0);
-            var bmp = new RenderTargetBitmap((int)item.ActualWidth, (int)item.ActualHeight, 96, 96, PixelFormats.Pbgra32);
-            bmp.Render(item);
-            var px = new byte[4];
-            bmp.CopyPixels(new Int32Rect((int)item.ActualWidth / 2, (int)item.ActualHeight / 2, 1, 1), px, 4, 0);
-            Assert.Equal(((SolidColorBrush)dark["ListSelected"]).Color, Color.FromRgb(px[2], px[1], px[0]));        }
-        finally { window.Close(); }
+            Assert.Equal(ThemeColor("PanelBack"), Assert.IsAssignableFrom<ISolidColorBrush>(list.Background).Color);
+            Assert.Equal(ThemeColor("PanelBorder"), Assert.IsAssignableFrom<ISolidColorBrush>(list.BorderBrush).Color);
+
+            var item = list.ContainerFromIndex(0)!;
+            var presenter = item.GetVisualDescendants().OfType<ContentPresenter>()
+                .Single(c => c.Name == "PART_ContentPresenter" && c.TemplatedParent == item);
+            Assert.Equal(ThemeColor("ListSelected"), Assert.IsAssignableFrom<ISolidColorBrush>(presenter.Background).Color);
+        }
+        finally { window.Close(); editor.ViewModel?.Dispose(); }
     });
 }

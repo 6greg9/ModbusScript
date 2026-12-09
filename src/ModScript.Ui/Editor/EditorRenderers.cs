@@ -1,9 +1,11 @@
 using System.Globalization;
-using System.Windows;
-using System.Windows.Input;
-using System.Windows.Media;
-using ICSharpCode.AvalonEdit.Editing;
-using ICSharpCode.AvalonEdit.Rendering;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Media;
+using Avalonia.Media.Immutable;
+using AvaloniaEdit.Editing;
+using AvaloniaEdit.Rendering;
 using ModScript.Language;
 using ModScript.Ui.Core.Models;
 using ModScript.Ui.ViewModels;
@@ -12,55 +14,51 @@ namespace ModScript.Ui.Editor;
 
 /// <summary>
 /// 編輯器配色（行狀態、徽章、margin、語法高亮）。淺色 / 深色各一組，
-/// 與 Themes/Colors.*.xaml 的色調一致。
+/// 與 Themes/Colors.*.axaml 的色調一致。
 /// </summary>
 internal sealed class EditorPalette
 {
-    private static SolidColorBrush B(uint rgb, byte alpha = 0xFF)
-    {
-        var b = new SolidColorBrush(Color.FromArgb(alpha, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
-        b.Freeze();
-        return b;
-    }
+    private static IBrush B(uint rgb, byte alpha = 0xFF) =>
+        new ImmutableSolidColorBrush(Color.FromArgb(alpha, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
 
     public required bool IsDark { get; init; }
 
     // 編輯器本體
-    public required Brush Background { get; init; }
-    public required Brush Foreground { get; init; }
-    public required Brush LineNumbers { get; init; }
-    public required Brush CurrentLine { get; init; }
-    public required Brush Selection { get; init; }
-    public required Brush Caret { get; init; }
-    public required Brush MarginBack { get; init; }
+    public required IBrush Background { get; init; }
+    public required IBrush Foreground { get; init; }
+    public required IBrush LineNumbers { get; init; }
+    public required IBrush CurrentLine { get; init; }
+    public required IBrush Selection { get; init; }
+    public required IBrush Caret { get; init; }
+    public required IBrush MarginBack { get; init; }
 
     // 行狀態
-    public required Brush Running { get; init; }
-    public required Brush Waiting { get; init; }
-    public required Brush Done { get; init; }
-    public required Brush Failed { get; init; }
-    public required Brush Stopped { get; init; }
-    public required Brush PausedFill { get; init; }
-    public required Brush PausedBar { get; init; }
+    public required IBrush Running { get; init; }
+    public required IBrush Waiting { get; init; }
+    public required IBrush Done { get; init; }
+    public required IBrush Failed { get; init; }
+    public required IBrush Stopped { get; init; }
+    public required IBrush PausedFill { get; init; }
+    public required IBrush PausedBar { get; init; }
 
     // margin 與徽章
-    public required Brush Breakpoint { get; init; }
-    public required Brush BreakpointRing { get; init; }
-    public required Brush CurrentArrow { get; init; }
-    public required Brush ArrowOutline { get; init; }
-    public required Brush BadgeFill { get; init; }
-    public required Brush BadgeText { get; init; }
-    public required Brush WaitBadgeFill { get; init; }
-    public required Brush WaitBadgeText { get; init; }
-    public required Brush ErrorSquiggle { get; init; }
-    public required Brush WarningSquiggle { get; init; }
+    public required IBrush Breakpoint { get; init; }
+    public required IBrush BreakpointRing { get; init; }
+    public required IBrush CurrentArrow { get; init; }
+    public required IBrush ArrowOutline { get; init; }
+    public required IBrush BadgeFill { get; init; }
+    public required IBrush BadgeText { get; init; }
+    public required IBrush WaitBadgeFill { get; init; }
+    public required IBrush WaitBadgeText { get; init; }
+    public required IBrush ErrorSquiggle { get; init; }
+    public required IBrush WarningSquiggle { get; init; }
 
     /// <summary>xshd 的顏色（名稱 → #RRGGBB），載入語法定義時代入 $Name$。</summary>
     public required IReadOnlyDictionary<string, string> Syntax { get; init; }
 
-    public static readonly Typeface BadgeFace = new(new FontFamily("Segoe UI, Microsoft JhengHei UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+    public static readonly Typeface BadgeFace = new(new FontFamily("Segoe UI, Noto Sans CJK TC, PingFang TC, sans-serif"), FontStyle.Normal, FontWeight.SemiBold);
 
-    public Brush? ForStatus(LineStatus s) => s switch
+    public IBrush? ForStatus(LineStatus s) => s switch
     {
         LineStatus.Running => Running,
         LineStatus.Waiting => Waiting,
@@ -153,8 +151,7 @@ internal sealed class LineStateRenderer(EditorViewModel vm, Func<EditorPalette> 
     {
         if (!textView.VisualLinesValid) return;
         var t = vm.Tracker;
-        double width = Math.Max(textView.ActualWidth, ((System.Windows.Controls.Primitives.IScrollInfo)textView).ExtentWidth) + textView.HorizontalOffset;
-        double pixels = VisualTreeHelper.GetDpi(textView).PixelsPerDip;
+        var width = textView.Bounds.Width;
 
         foreach (var visual in textView.VisualLines)
         {
@@ -173,7 +170,7 @@ internal sealed class LineStateRenderer(EditorViewModel vm, Func<EditorPalette> 
             }
 
             string? badge = null;
-            Brush fill = palette().BadgeFill, fg = palette().BadgeText;
+            IBrush fill = palette().BadgeFill, fg = palette().BadgeText;
             if (t.LoopCountOf(line) is { } n) badge = $"第 {n} 圈";
             if (t.RetryCountOf(line) is { } r) badge = $"重試 {r} 次";
             if (t.StatusOf(line) == LineStatus.Waiting && t.WaitOf(line) is { } w)
@@ -185,12 +182,12 @@ internal sealed class LineStateRenderer(EditorViewModel vm, Func<EditorPalette> 
             if (badge is null) continue;
 
             var text = new FormattedText(badge, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
-                EditorPalette.BadgeFace, Math.Max(10, textView.DefaultLineHeight * 0.62), fg, pixels);
+                EditorPalette.BadgeFace, Math.Max(10, textView.DefaultLineHeight * 0.62), fg);
             var endX = visual.GetVisualPosition(visual.VisualLength, VisualYPosition.LineMiddle).X - textView.HorizontalOffset;
             var x = endX + 18;
             var h = text.Height + 2;
             var y = top + (visual.Height - h) / 2;
-            dc.DrawRoundedRectangle(fill, null, new Rect(x - 6, y, text.Width + 12, h), h / 2, h / 2);
+            dc.DrawRectangle(fill, null, new Rect(x - 6, y, text.Width + 12, h), h / 2, h / 2);
             dc.DrawText(text, new Point(x, y + 1));
         }
     }
@@ -218,23 +215,22 @@ internal sealed class DiagnosticRenderer(EditorViewModel vm, Func<EditorPalette>
             if (end <= start) { start = Math.Max(line.Offset, start - 1); end = start + 1; }
 
             var pen = new Pen(d.IsError ? palette().ErrorSquiggle : palette().WarningSquiggle, 1.2);
-            pen.Freeze();
-            var segment = new ICSharpCode.AvalonEdit.Document.TextSegment { StartOffset = start, EndOffset = Math.Min(end, doc.TextLength) };
+            var segment = new AvaloniaEdit.Document.TextSegment { StartOffset = start, EndOffset = Math.Min(end, doc.TextLength) };
             foreach (var r in BackgroundGeometryBuilder.GetRectsForSegment(textView, segment))
             {
                 var geo = new StreamGeometry();
                 using (var ctx = geo.Open())
                 {
                     double y = r.Bottom - 1.5;
-                    ctx.BeginFigure(new Point(r.Left, y), false, false);
+                    ctx.BeginFigure(new Point(r.Left, y), false);
                     bool up = true;
                     for (double x = r.Left + 2; x <= r.Right + 0.1; x += 2)
                     {
-                        ctx.LineTo(new Point(x, up ? y - 2 : y), true, false);
+                        ctx.LineTo(new Point(x, up ? y - 2 : y));
                         up = !up;
                     }
+                    ctx.EndFigure(false);
                 }
-                geo.Freeze();
                 dc.DrawGeometry(null, pen, geo);
             }
         }
@@ -252,8 +248,8 @@ internal sealed class BreakpointMargin : AbstractMargin
     {
         _vm = vm;
         this.palette = palette;
-        Cursor = Cursors.Hand;
-        ToolTip = "點擊設定 / 取消斷點（F9）";
+        Cursor = new Cursor(StandardCursorType.Hand);
+        ToolTip.SetTip(this, "點擊設定 / 取消斷點（F9）");
     }
 
     protected override Size MeasureOverride(Size availableSize) => new(MarginWidth, 0);
@@ -268,15 +264,14 @@ internal sealed class BreakpointMargin : AbstractMargin
 
     private void Redraw(object? sender, EventArgs e) => InvalidateVisual();
 
-    protected override void OnRender(DrawingContext dc)
+    public override void Render(DrawingContext dc)
     {
-        dc.DrawRectangle(palette().MarginBack, null, new Rect(0, 0, ActualWidth, ActualHeight));
+        dc.DrawRectangle(palette().MarginBack, null, new Rect(Bounds.Size));
         var tv = TextView;
         if (tv is null || !tv.VisualLinesValid) return;
         var t = _vm.Tracker;
         var bps = _vm.BreakpointLines.ToHashSet();
         var ring = new Pen(palette().BreakpointRing, 1);
-        ring.Freeze();
 
         foreach (var visual in tv.VisualLines)
         {
@@ -288,27 +283,25 @@ internal sealed class BreakpointMargin : AbstractMargin
             if (bps.Contains(line))
                 dc.DrawEllipse(palette().Breakpoint, ring, new Point(MarginWidth / 2, cy), r, r);
 
-            Brush? arrow = t.PausedLine == line ? palette().PausedBar
+            IBrush? arrow = t.PausedLine == line ? palette().PausedBar
                 : t.CurrentLine == line ? palette().CurrentArrow : null;
             if (arrow is null) continue;
             var geo = new StreamGeometry();
             using (var ctx = geo.Open())
             {
-                ctx.BeginFigure(new Point(4, cy - 5), true, true);
-                ctx.LineTo(new Point(MarginWidth - 4, cy), true, false);
-                ctx.LineTo(new Point(4, cy + 5), true, false);
+                ctx.BeginFigure(new Point(4, cy - 5), true);
+                ctx.LineTo(new Point(MarginWidth - 4, cy));
+                ctx.LineTo(new Point(4, cy + 5));
+                ctx.EndFigure(true);
             }
-            geo.Freeze();
             dc.DrawGeometry(arrow, new Pen(palette().ArrowOutline, 1), geo);
         }
     }
 
-    protected override HitTestResult HitTestCore(PointHitTestParameters hitTestParameters) =>
-        new PointHitTestResult(this, hitTestParameters.HitPoint);
-
-    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
-        base.OnMouseLeftButtonDown(e);
+        base.OnPointerPressed(e);
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
         var tv = TextView;
         if (tv is null) return;
         var y = e.GetPosition(tv).Y + tv.VerticalOffset;

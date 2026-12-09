@@ -12,7 +12,7 @@ SPEC.md 是唯一的規格來源。以下記錄實作時遇到的矛盾、缺漏
 | M3 Interpreter + FakeTransport | 完成 | `InterpreterTests.cs`、`ExecutionControlTests.cs`、`RegisterCodecTests.cs` |
 | M4 真實傳輸 | 完成 | `NModbusIntegrationTests.cs` |
 | M5 CLI | 完成 | `CliTests.cs`（含 examples golden test） |
-| M6 GUI | 完成（WPF，見 D-029 起） | `tests/ModScript.Ui.Tests`（service、模型、ViewModel） |
+| M6 GUI | 完成（Avalonia UI，見 D-048） | `tests/ModScript.Ui.Tests`（service、模型、ViewModel） |
 
 ---
 
@@ -602,3 +602,9 @@ hr[200..204]:ascii = "OK"            // 不足的部分補 0x00
 - 測試：`tests/ModScript.Runtime.Tests/AsciiTests.cs`（編解碼、讀寫、順序、功能碼、錯誤、快取）、`tests/ModScript.Language.Tests/AsciiLanguageTests.cs`（語法、靜態檢查、格式化）；自動完成的型別與 option 候選測試同步更新。
 
 不做：其他編碼（Big5、UTF-8）、字串串接 / 長度 / 子字串、`:ascii` 的陣列（多個字串）。
+
+**D-048 桌面介面移植到 Avalonia UI**
+
+- GUI 與 GUI 測試採用跨平台 `net10.0`。Avalonia Fluent 主題與平台服務提供系統主題、檔案選擇和視窗生命週期，程式碼編輯器使用 AvaloniaEdit。
+- 檔案選擇、儲存確認等對話框改用非同步呼叫。維持原有腳本、模擬、除錯、封包、log、設定檔格式與快照命令。
+- GUI 測試透過 Avalonia Headless 執行，影像測試使用 Skia 驗證編輯器的繪圖。

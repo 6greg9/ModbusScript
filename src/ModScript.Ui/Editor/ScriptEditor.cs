@@ -1,13 +1,15 @@
 using System.IO;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Input;
-using System.Windows.Media;
-using System.Windows.Threading;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Threading;
 using System.Xml;
-using ICSharpCode.AvalonEdit;
-using ICSharpCode.AvalonEdit.Highlighting;
-using ICSharpCode.AvalonEdit.Highlighting.Xshd;
+using AvaloniaEdit;
+using AvaloniaEdit.Highlighting;
+using AvaloniaEdit.Highlighting.Xshd;
 using ModScript.Language.Completion;
 using ModScript.Ui.ViewModels;
 
@@ -22,13 +24,19 @@ public sealed class ScriptEditor : ContentControl
     private static readonly Lazy<IHighlightingDefinition> LightHighlighting = new(() => LoadHighlighting(EditorPalette.Light));
     private static readonly Lazy<IHighlightingDefinition> DarkHighlighting = new(() => LoadHighlighting(EditorPalette.Dark));
 
-    public static readonly DependencyProperty ViewModelProperty = DependencyProperty.Register(
-        nameof(ViewModel), typeof(EditorViewModel), typeof(ScriptEditor),
-        new PropertyMetadata(null, (d, e) => ((ScriptEditor)d).Attach((EditorViewModel?)e.OldValue, (EditorViewModel?)e.NewValue)));
+    public static readonly StyledProperty<EditorViewModel?> ViewModelProperty =
+        AvaloniaProperty.Register<ScriptEditor, EditorViewModel?>(nameof(ViewModel));
 
-    public static readonly DependencyProperty IsDarkProperty = DependencyProperty.Register(
-        nameof(IsDark), typeof(bool), typeof(ScriptEditor),
-        new PropertyMetadata(false, (d, e) => ((ScriptEditor)d).ApplyPalette((bool)e.NewValue ? EditorPalette.Dark : EditorPalette.Light)));
+    public static readonly StyledProperty<bool> IsDarkProperty =
+        AvaloniaProperty.Register<ScriptEditor, bool>(nameof(IsDark));
+
+    static ScriptEditor()
+    {
+        ViewModelProperty.Changed.AddClassHandler<ScriptEditor>((editor, e) =>
+            editor.Attach((EditorViewModel?)e.OldValue, (EditorViewModel?)e.NewValue));
+        IsDarkProperty.Changed.AddClassHandler<ScriptEditor>((editor, e) =>
+            editor.ApplyPalette(e.NewValue is true ? EditorPalette.Dark : EditorPalette.Light));
+    }
 
     private BreakpointMargin? _margin;
     private LineStateRenderer? _lineRenderer;
@@ -40,7 +48,7 @@ public sealed class ScriptEditor : ContentControl
     {
         Editor = new TextEditor
         {
-            FontFamily = new FontFamily("Cascadia Mono, Consolas, Microsoft JhengHei UI"),
+            FontFamily = new FontFamily("Cascadia Mono, Menlo, DejaVu Sans Mono, monospace"),
             FontSize = 14,
             ShowLineNumbers = true,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -59,7 +67,7 @@ public sealed class ScriptEditor : ContentControl
         };
         Editor.TextArea.TextEntering += OnTextEntering;
         Editor.TextArea.TextEntered += OnTextEntered;
-        Editor.TextArea.PreviewKeyDown += OnPreviewKeyDown;
+        Editor.TextArea.AddHandler(KeyDownEvent, OnPreviewKeyDown, RoutingStrategies.Tunnel);
         ApplyPalette(EditorPalette.Light);
         Content = Editor;
     }
@@ -72,23 +80,23 @@ public sealed class ScriptEditor : ContentControl
     /// <summary>目前開著的補全清單（測試用）。</summary>
     internal ScriptCompletionWindow? CompletionPopup => _completion;
 
-    private void OnTextEntering(object sender, TextCompositionEventArgs e)
+    private void OnTextEntering(object? sender, TextInputEventArgs e)
     {
         // 清單開著時打了非名稱字元（空白、運算子…）：關掉清單，不插入候選
-        if (_completion is not null && e.Text.Length > 0 && !ScriptCompletion.IsIdentChar(e.Text[0]))
-            _completion.Close();
+        if (_completion is not null && e.Text is { Length: > 0 } && !ScriptCompletion.IsIdentChar(e.Text[0]))
+            _completion.Hide();
     }
 
-    private void OnTextEntered(object sender, TextCompositionEventArgs e)
+    private void OnTextEntered(object? sender, TextInputEventArgs e)
     {
-        if (_completion is not null || e.Text.Length != 1) return;   // 開著時由 caret 移動更新
+        if (_completion is not null || e.Text is not { Length: 1 }) return;   // 開著時由 caret 移動更新
         // 名稱字元只在單字開頭跳出（打到一半按過 Esc 就不再打擾）；其他字元（空白、:、,、=）交給情境決定
         ShowCompletion(explicitRequest: false, wordStartOnly: ScriptCompletion.IsIdentChar(e.Text[0]));
     }
 
-    private void OnPreviewKeyDown(object sender, KeyEventArgs e)
+    private void OnPreviewKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Space && Keyboard.Modifiers == ModifierKeys.Control)
+        if (e.Key == Key.Space && e.KeyModifiers == KeyModifiers.Control)
         {
             ShowCompletion(explicitRequest: true, wordStartOnly: false);
             e.Handled = true;
@@ -98,18 +106,18 @@ public sealed class ScriptEditor : ContentControl
     /// <summary>依游標位置開出補全清單；沒有該開的情境時什麼都不做。</summary>
     internal void ShowCompletion(bool explicitRequest, bool wordStartOnly = false)
     {
-        if (Editor.IsReadOnly) return;
+        if (Editor.IsReadOnly || TopLevel.GetTopLevel(this) is null) return;
         var r = ScriptCompletion.Complete(Editor.Document.Text, Editor.CaretOffset);
         if (r is null || !r.ShouldOpen(explicitRequest)) return;
         if (wordStartOnly && r.Prefix.Length != 1) return;
 
-        _completion?.Close();
+        _completion?.Hide();
         var window = new ScriptCompletionWindow(Editor.TextArea) { StartOffset = r.StartOffset };
-        window.SetItems(r.Matching);
         window.Closed += (_, _) => { if (_completion == window) _completion = null; };
         _completion = window;
         _completionExplicit = explicitRequest;
         window.Show();
+        window.SetItems(r.Matching);
     }
 
     /// <summary>清單開著時，依目前輸入重新篩選；沒有相符或已經完全打完時關閉。</summary>
@@ -119,7 +127,7 @@ public sealed class ScriptEditor : ContentControl
         var r = ScriptCompletion.Complete(Editor.Document.Text, Editor.CaretOffset);
         if (r is null || r.StartOffset != window.StartOffset || !r.ShouldOpen(_completionExplicit))
         {
-            window.Close();
+            window.Hide();
             return;
         }
         window.SetItems(r.Matching);
@@ -130,7 +138,7 @@ public sealed class ScriptEditor : ContentControl
     /// <summary>深色主題（由 MainViewModel.IsDarkTheme 繫結）。</summary>
     public bool IsDark
     {
-        get => (bool)GetValue(IsDarkProperty);
+        get => GetValue(IsDarkProperty);
         set => SetValue(IsDarkProperty, value);
     }
 
@@ -153,7 +161,7 @@ public sealed class ScriptEditor : ContentControl
 
     public EditorViewModel? ViewModel
     {
-        get => (EditorViewModel?)GetValue(ViewModelProperty);
+        get => GetValue(ViewModelProperty);
         set => SetValue(ViewModelProperty, value);
     }
 
@@ -196,7 +204,7 @@ public sealed class ScriptEditor : ContentControl
         if (e.PropertyName == nameof(EditorViewModel.IsReadOnly))
         {
             Editor.IsReadOnly = ViewModel.IsReadOnly;
-            if (Editor.IsReadOnly) _completion?.Close();   // 開始執行就收起清單
+            if (Editor.IsReadOnly) _completion?.Hide();   // 開始執行就收起清單
         }
         if (e.PropertyName == nameof(EditorViewModel.Diagnostics)) OnVisualsChanged(this, EventArgs.Empty);
     }
@@ -206,13 +214,14 @@ public sealed class ScriptEditor : ContentControl
         // 合併同一個 dispatcher 週期內的多次要求
         if (_redrawQueued) return;
         _redrawQueued = true;
-        Dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
+        Dispatcher.UIThread.Post(() =>
         {
             _redrawQueued = false;
-            Editor.TextArea.TextView.InvalidateLayer(ICSharpCode.AvalonEdit.Rendering.KnownLayer.Background);
-            Editor.TextArea.TextView.InvalidateLayer(ICSharpCode.AvalonEdit.Rendering.KnownLayer.Selection);
+            var area = Editor.TextArea;
+            area.TextView.InvalidateVisual();
+            foreach (var layer in area.TextView.Layers) layer.InvalidateVisual();
             _margin?.InvalidateVisual();
-        });
+        }, DispatcherPriority.Render);
     }
 
     private void OnRevealRequested(object? sender, int line)

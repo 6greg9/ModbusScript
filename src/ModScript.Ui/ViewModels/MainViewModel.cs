@@ -78,7 +78,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         LogIncludesPackets = settings.Current.LogIncludesPackets;
         _settingsLoaded = true;
         _theme = theme;
-        _theme.Changed += (_, _) => OnPropertyChanged(string.Empty);   // IsDarkTheme / ThemeLabel / ThemeIcon
+        _theme.Changed += (_, _) => OnPropertyChanged(string.Empty);   // IsDarkTheme / ThemeLabel
         _run = run;
         _files = files;
         _dialogs = dialogs;
@@ -132,15 +132,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _ => "跟隨系統",
     };
 
-    /// <summary>Segoe Fluent Icons：系統 / 太陽 / 月亮。</summary>
-    public string ThemeIcon => _theme.Mode switch
-    {
-        AppThemeMode.Light => "",
-        AppThemeMode.Dark => "",
-        _ => "",
-    };
-
-    /// <summary>跟隨系統 → 淺色 → 深色 → 跟隨系統。</summary>
     [RelayCommand]
     private void CycleTheme() => _theme.SetMode(_theme.Mode switch
     {
@@ -383,16 +374,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     // ───────────── log 檔與匯出（D-046） ─────────────
 
     [RelayCommand]
-    private void OpenLogFolder()
+    private async Task OpenLogFolderAsync()
     {
         try
         {
             Directory.CreateDirectory(LogDirectory);
-            _dialogs.OpenFolder(LogDirectory);
+            await _dialogs.OpenFolderAsync(LogDirectory);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _dialogs.ShowError($"無法開啟 log 資料夾 {LogDirectory}：{ex.Message}");
+            await _dialogs.ShowErrorAsync($"無法開啟 log 資料夾 {LogDirectory}：{ex.Message}");
         }
     }
 
@@ -401,16 +392,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private async Task ExportOutputAsync()
     {
         var name = $"{Path.GetFileNameWithoutExtension(DocumentName)}_輸出_{DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)}.log";
-        var path = _dialogs.PickExportFile(name);
-        if (path is null) return;
         try
         {
+            var path = await _dialogs.PickExportFileAsync(name);
+            if (path is null) return;
             await File.WriteAllTextAsync(path, Output.Log.ToText(), new System.Text.UTF8Encoding(false));
             StatusText = $"已匯出 {path}";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _dialogs.ShowError($"無法匯出到 {path}：{ex.Message}");
+            await _dialogs.ShowErrorAsync($"無法匯出輸出：{ex.Message}");
         }
     }
 
@@ -449,11 +440,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private async Task OpenAsync()
     {
         if (!await ConfirmDiscardAsync()) return;
-        var path = _dialogs.PickOpenFile();
-        if (path is not null) await OpenFileAsync(path);
+        try
+        {
+            var path = await _dialogs.PickOpenFileAsync();
+            if (path is not null) await OpenFileAsync(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            await _dialogs.ShowErrorAsync($"無法選擇檔案：{ex.Message}");
+        }
     }
 
-    public async Task OpenFileAsync(string path)
+    public async Task OpenFileAsync(string path, bool showError = true)
     {
         try
         {
@@ -464,9 +462,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             ResetRunViews();
             Output.Log.Add(OutputKind.Info, $"開啟 {FilePath}");
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (showError && (ex is IOException or UnauthorizedAccessException))
         {
-            _dialogs.ShowError($"無法開啟 {path}：{ex.Message}");
+            await _dialogs.ShowErrorAsync($"無法開啟 {path}：{ex.Message}");
         }
     }
 
@@ -478,8 +476,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private async Task<bool> SaveAsAsyncCore()
     {
-        var path = _dialogs.PickSaveFile(FilePath);
-        return path is not null && await SaveToAsync(path);
+        try
+        {
+            var path = await _dialogs.PickSaveFileAsync(FilePath);
+            return path is not null && await SaveToAsync(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            await _dialogs.ShowErrorAsync($"無法選擇儲存位置：{ex.Message}");
+            return false;
+        }
     }
 
     private async Task<bool> SaveToAsync(string path)
@@ -493,7 +499,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _dialogs.ShowError($"無法儲存 {path}：{ex.Message}");
+            await _dialogs.ShowErrorAsync($"無法儲存 {path}：{ex.Message}");
             return false;
         }
     }
@@ -501,7 +507,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private async Task<bool> ConfirmDiscardAsync()
     {
         if (!IsDirty) return true;
-        return _dialogs.AskSaveChanges(DocumentName) switch
+        return await _dialogs.AskSaveChangesAsync(DocumentName) switch
         {
             SaveChoice.Save => await SaveAsync(),
             SaveChoice.Discard => true,
@@ -525,7 +531,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (_run.State != RunState.Idle)   // 以 service 為準（VM 的 RunState 經過 dispatcher，可能慢一拍）
         {
-            if (!_dialogs.Confirm("script 執行中。要停止（會執行 finally）並關閉嗎？")) return false;
+            if (!await _dialogs.ConfirmAsync("script 執行中。要停止（會執行 finally）並關閉嗎？")) return false;
             await _run.StopAndWaitAsync();
         }
         return await ConfirmDiscardAsync();

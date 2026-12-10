@@ -193,7 +193,7 @@ connect rtu "COM3" baud 19200 unit 5 as inverter
 inverter.hr[0] = 1500                           // 設定頻率
 inverter.coil[0] = ON                           // 啟動
 wait inverter.di[0] == ON timeout 5s else fail "變頻器沒有啟動"
-plc.hr[100..101]:f32 = meter.ir[0..1]:f32        // 把電表功率轉給 PLC
+plc.hr[100]:f32 = meter.ir[0]:f32                // 把電表功率轉給 PLC
 finally {
     inverter.coil[0] = OFF
 }

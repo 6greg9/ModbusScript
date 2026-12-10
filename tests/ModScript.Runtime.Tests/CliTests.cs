@@ -19,14 +19,15 @@ public class CliTests : IDisposable
         return p;
     }
 
-    private static async Task<(int code, string stdout, string stderr)> Cli(string[] args, FakeTransport? fake = null, Action<ExecutionControl>? onStart = null)
+    private static async Task<(int code, string stdout, string stderr)> Cli(string[] args, FakeTransport? fake = null,
+        Action<ExecutionControl>? onStart = null, ITransportFactory? factory = null)
     {
         var o = new StringWriter();
         var e = new StringWriter();
         fake ??= new FakeTransport();
         var app = new CliApp(o, e)
         {
-            TransportFactory = new DelegateTransportFactory(_ => fake),
+            TransportFactory = factory ?? new DelegateTransportFactory(_ => fake),
             OnRunStarted = onStart,
         };
         var code = await app.RunAsync(args).WaitAsync(TimeSpan.FromSeconds(30));
@@ -338,7 +339,8 @@ public class CliTests : IDisposable
     {
         var script = Path.Combine(ExamplesDir(), name + ".mbs");
         var expected = File.ReadAllText(Path.Combine(ExamplesDir(), "expected", name + ".trace")).Replace("\r\n", "\n");
-        var (code, stdout, stderr) = await Cli(["run", script, "--trace"]);
+        // 每個端點各自一個模擬連線（多台裝置的範例需要；單一裝置時和一個 FakeTransport 相同）
+        var (code, stdout, stderr) = await Cli(["run", script, "--trace"], factory: new SimulatedNetwork());
         var actual = Normalize(stdout) + $"exit {code}\n";
         if (Environment.GetEnvironmentVariable("MODSCRIPT_UPDATE_GOLDEN") == "1")
         {

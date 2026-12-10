@@ -1,0 +1,58 @@
+[t] L3   connect tcp "127.0.0.1:502" timeout 1s as plc
+[t] L4   connect rtu "COM3" baud 19200 parity E unit 3 timeout 500ms as meter
+[t] L5   connect rtu "COM3" baud 19200 parity E unit 5 timeout 500ms as inverter
+[t] L8   inverter.hr[0] = 1500
+            TX [inverter] 00 01 00 00 00 06 05 06 00 00 05 DC
+            RX [inverter] 00 01 00 00 00 06 05 06 00 00 05 DC  (n ms)
+[t] L9   inverter.coil[0] = ON
+            TX [inverter] 00 02 00 00 00 06 05 05 00 00 FF 00
+            RX [inverter] 00 02 00 00 00 06 05 05 00 00 FF 00  (n ms)
+[t] L10  expect inverter.coil[0] == ON else fail "變頻器沒有收到啟動命令"
+            TX [inverter] 00 03 00 00 00 06 05 01 00 00 00 01
+            RX [inverter] 00 03 00 00 00 04 05 01 01 01  (n ms)
+[t] L13  let kw = meter.ir[0]:f32
+            TX [meter] 00 04 00 00 00 06 03 04 00 00 00 02
+            RX [meter] 00 04 00 00 00 07 03 04 04 00 00 00 00  (n ms)
+[t] L14  plc.hr[100]:f32 = kw
+            TX [plc] 00 01 00 00 00 0B 01 10 00 64 00 02 04 00 00 00 00
+            RX [plc] 00 01 00 00 00 06 01 10 00 64 00 02  (n ms)
+[t] L15  log "功率 {kw} kW 已寫入 PLC"
+            LOG 功率 0 kW 已寫入 PLC
+[t] L18  plc.hr[200..203] = [1, 0, 1, 1]
+            TX [plc] 00 02 00 00 00 0F 01 10 00 C8 00 04 08 00 01 00 00 00 01 00 01
+            RX [plc] 00 02 00 00 00 06 01 10 00 C8 00 04  (n ms)
+[t] L19  repeat 4 as ch {
+[t] L20  if plc.hr[200 + ch] == 0 {
+            TX [plc] 00 03 00 00 00 06 01 03 00 C8 00 01
+            RX [plc] 00 03 00 00 00 05 01 03 02 00 01  (n ms)
+[t] L24  plc.hr[300 + ch] = meter.ir[10 + ch]
+            TX [meter] 00 05 00 00 00 06 03 04 00 0A 00 01
+            RX [meter] 00 05 00 00 00 05 03 04 02 00 00  (n ms)
+            TX [plc] 00 04 00 00 00 06 01 06 01 2C 00 00
+            RX [plc] 00 04 00 00 00 06 01 06 01 2C 00 00  (n ms)
+[t] L20  if plc.hr[200 + ch] == 0 {
+            TX [plc] 00 05 00 00 00 06 01 03 00 C9 00 01
+            RX [plc] 00 05 00 00 00 05 01 03 02 00 00  (n ms)
+[t] L21  log "通道 {ch} 未啟用，跳過"
+            LOG 通道 1 未啟用，跳過
+[t] L22  continue
+[t] L20  if plc.hr[200 + ch] == 0 {
+            TX [plc] 00 06 00 00 00 06 01 03 00 CA 00 01
+            RX [plc] 00 06 00 00 00 05 01 03 02 00 01  (n ms)
+[t] L24  plc.hr[300 + ch] = meter.ir[10 + ch]
+            TX [meter] 00 06 00 00 00 06 03 04 00 0C 00 01
+            RX [meter] 00 06 00 00 00 05 03 04 02 00 00  (n ms)
+            TX [plc] 00 07 00 00 00 06 01 06 01 2E 00 00
+            RX [plc] 00 07 00 00 00 06 01 06 01 2E 00 00  (n ms)
+[t] L20  if plc.hr[200 + ch] == 0 {
+            TX [plc] 00 08 00 00 00 06 01 03 00 CB 00 01
+            RX [plc] 00 08 00 00 00 05 01 03 02 00 01  (n ms)
+[t] L24  plc.hr[300 + ch] = meter.ir[10 + ch]
+            TX [meter] 00 07 00 00 00 06 03 04 00 0D 00 01
+            RX [meter] 00 07 00 00 00 05 03 04 02 00 00  (n ms)
+            TX [plc] 00 09 00 00 00 06 01 06 01 2F 00 00
+            RX [plc] 00 09 00 00 00 06 01 06 01 2F 00 00  (n ms)
+[t] L28  inverter.coil[0] = OFF
+            TX [inverter] 00 08 00 00 00 06 05 05 00 00 00 00
+            RX [inverter] 00 08 00 00 00 06 05 05 00 00 00 00  (n ms)
+exit 0

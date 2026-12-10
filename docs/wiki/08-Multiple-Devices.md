@@ -10,7 +10,7 @@ connect tcp "192.168.1.20:502" as meter
 
 plc.coil[0] = ON
 wait plc.di[0] == ON timeout 5s else fail "PLC 沒有回應"
-log "功率 = {meter.ir[0..1]:f32} kW"
+log "功率 = {meter.ir[0]:f32} kW"
 
 finally {
     plc.coil[0] = OFF
@@ -82,5 +82,7 @@ modscript run pump.mbs --sim --trace --set plc.di[0]=ON --set meter.ir[0]=1200
 ```
 
 `--trace` 會在封包前面標出裝置：`TX [meter] 00 01 …`。
+
+完整的範例見 [examples/multi_device.mbs](../../examples/multi_device.mbs)：PLC 走 TCP，電表與變頻器共用一條 RS-485 匯流排。
 
 [← 上一頁：常見錯誤](07-Pitfalls.md) ｜ [目錄](Home.md)

@@ -1,0 +1,29 @@
+// 多台裝置：PLC 走 TCP，電表與變頻器在同一條 RS-485 匯流排（COM3）上
+// 試跑：modscript run examples/multi_device.mbs --sim --trace --set meter.ir[0]=0x4348
+connect tcp "127.0.0.1:502" timeout 1s as plc
+connect rtu "COM3" baud 19200 parity E unit 3 timeout 500ms as meter
+connect rtu "COM3" baud 19200 parity E unit 5 timeout 500ms as inverter    // 同一個 COM 埠共用連線，只有 unit 不同
+
+// 變頻器：設定頻率後啟動
+inverter.hr[0] = 1500                   // 15.00 Hz
+inverter.coil[0] = ON
+expect inverter.coil[0] == ON else fail "變頻器沒有收到啟動命令"
+
+// 把電表的功率（f32）轉給 PLC
+let kw = meter.ir[0]:f32
+plc.hr[100]:f32 = kw
+log "功率 {kw} kW 已寫入 PLC"
+
+// 依測試項目啟用通道，逐一把電表讀值抄到 PLC；未啟用的通道用 continue 跳過
+plc.hr[200..203] = [1, 0, 1, 1]
+repeat 4 as ch {
+    if plc.hr[200 + ch] == 0 {
+        log "通道 {ch} 未啟用，跳過"
+        continue
+    }
+    plc.hr[300 + ch] = meter.ir[10 + ch]
+}
+
+finally {
+    inverter.coil[0] = OFF              // 不論成功或失敗都停機
+}

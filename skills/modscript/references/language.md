@@ -233,7 +233,7 @@ connect rtu "COM3" baud 19200 unit 3 as meter
 connect rtu "COM3" baud 19200 unit 5 as inverter
 plc.hr[100] = meter.ir[0]
 wait inverter.di[2] == ON timeout 5s
-log "電表 {meter.ir[0..1]:f32} kW"
+log "電表 {meter.ir[0]:f32} kW"
 finally {
     plc.coil[0] = OFF
 }

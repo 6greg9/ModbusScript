@@ -59,6 +59,7 @@ internal sealed class ScriptCompletionData(CompletionItem item) : ICompletionDat
         CompletionKind.ErrorKind => "錯誤類別",
         CompletionKind.Option => "選項",
         CompletionKind.Constant => "常數",
+        CompletionKind.Device => "裝置",
         _ => "",
     };
 

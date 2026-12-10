@@ -39,7 +39,7 @@ finally {
 | 名稱 | `[a-zA-Z_][a-zA-Z_0-9]*`，區分大小寫；不能用關鍵字 |
 
 **保留字**（不能當變數名）：
-`connect tcp rtu unit timeout option let wait every else fail delay expect log if repeat as while loop break try catch retry finally not and or coil di hr ir u16 i16 u32 i32 f32 f64 ascii ON OFF true false`
+`connect tcp rtu unit timeout option let wait every else fail delay expect log if repeat as while loop break continue try catch retry finally not and or coil di hr ir u16 i16 u32 i32 f32 f64 ascii ON OFF true false`
 
 > `baud`、`parity`、`stopbits`、option 的 key、`catch` 的類別名稱（`comm`、`check` 等）不是保留字。
 
@@ -199,9 +199,9 @@ PLC 手冊常寫 `40001`、`30001`、`10001`、`00001`。對應方式：
 
 | 陳述句 | 語意 |
 |---|---|
-| `connect tcp "host[:port]" [unit n] [timeout T]` | TCP 連線。預設 port 502、unit 1、timeout 1s |
-| `connect rtu "COM3" [baud n] [parity N\|E\|O] [stopbits 1\|2] [unit n] [timeout T]` | RTU 連線。預設 9600、N、1 |
-| `unit expr` | 切換之後請求的 slave id（1–247），不重新連線 |
+| `connect tcp "host[:port]" [unit n] [timeout T] [as name]` | TCP 連線。預設 port 502、unit 1、timeout 1s；`as` 見第 5 節「多台裝置」 |
+| `connect rtu "COM3" [baud n] [parity N\|E\|O] [stopbits 1\|2] [unit n] [timeout T] [as name]` | RTU 連線。預設 9600、N、1 |
+| `unit expr` | 切換**預設裝置**之後請求的 slave id（1–247），不重新連線 |
 | `option key = value` | 見第 6 節，立即生效 |
 | `位址 = expr` | 寫入 |
 | `let name = expr` | 宣告變數；外層已有同名變數時是**重新指定** |
@@ -215,12 +215,38 @@ PLC 手冊常寫 `40001`、`30001`、`10001`、`00001`。對應方式：
 | `while cond [timeout T] { }` | 條件迴圈；超過 timeout → 失敗 |
 | `loop { }` | 無窮迴圈；只能用 `break`、`fail` 或外部 Stop 結束 |
 | `break` | 跳出最內層迴圈 |
+| `continue` | 結束這一次迭代，進入最內層迴圈的下一次（`while` 重新判斷條件） |
 | `try { } catch [類別, ...] { } ...` | 攔截區塊內的執行期錯誤；見第 8 節 |
 | `retry` | 只能用在 `catch` 內：回到所屬 `try` 的開頭重新執行 |
 | `finally { }` | 只能有一個，必須在檔案**最後**；見第 7 節 |
 
-- 一個 script 只有一條連線；新的 `connect` 會關掉前一條。
-- connect 的選項順序不限。`unit`、`timeout`、`baud`、`stopbits` 的值必須是字面值；位址字串直接寫死。
+- 沒有 `as` 的 `connect` 是**預設裝置**：位址不加前綴（`hr[0]`）就是對它讀寫。再 `connect` 一次（沒有 `as`）會關掉前一條。
+- connect 的選項順序不限，`as name` 放在最後。`unit`、`timeout`、`baud`、`stopbits` 的值必須是字面值；位址字串直接寫死。
+
+### 多台裝置
+
+一支 script 可以同時連多台裝置：`connect … as 名稱`，之後用 `名稱.位址` 讀寫。
+
+```mbs
+connect tcp "192.168.1.10" as plc
+connect rtu "COM3" baud 19200 unit 3 as meter
+connect rtu "COM3" baud 19200 unit 5 as inverter
+plc.hr[100] = meter.ir[0]
+wait inverter.di[2] == ON timeout 5s
+log "電表 {meter.ir[0..1]:f32} kW"
+finally {
+    plc.coil[0] = OFF
+}
+```
+
+- 裝置名稱 = 連線 + unit。`plc.hr[0]` 的修飾照舊：`plc.hr[0..1]:f32`、`plc.hr[0].3`。
+- 名稱必須先 `connect … as 名稱`（MS1117；在 `connect` 之前使用是 MS1108），也不能和變數同名（裝置和變數共用名稱）。
+- 預設裝置（沒有 `as` 的 `connect`）可以和有名稱的裝置混用。所有 `connect` 都有 `as` 時，沒有前綴的位址與 `unit` 是 MS1118。
+- `unit` 陳述句只切換預設裝置；有名稱的裝置要換 unit，就另外 `connect … unit n as 另一個名稱`。
+- **同一個端點**（同一個 COM 埠、同一個 `host:port`）的裝置共用一條連線，只開一次；它們的 `baud`、`parity`、`stopbits`、`timeout` 必須一致，只有 `unit` 可以不同（MS1119；位址有插值時在執行期檢查，MS3207）。
+- 同一個名稱再 `connect … as 名稱` 一次 → 那台裝置重新連線；共用的連線在沒有裝置使用後才關閉。
+- 一次只做一件事：陳述句依序執行，沒有平行存取。
+- `--trace`、log 檔與 GUI 封包面板會標出有名稱的裝置（`TX [plc] …`）。
 
 ### 變數範圍
 
@@ -308,7 +334,7 @@ script 以 **Completed**（跑完）、**Failed**（`fail`、`expect`/`wait`/`wh
 | `check` | MS3002–MS3004 | `expect` 不成立、`wait` / `while` 逾時（含 `else fail "…"`） |
 | `modbus` | MS3101 | 裝置回 exception response（通訊正常，但裝置拒絕） |
 | `comm` | MS3102–MS3104 | 通訊問題：沒回應、斷線、連不上、尚未連線 |
-| `script` | MS3201–MS3206 | script 本身的錯誤（型別、範圍、位址…） |
+| `script` | MS3201–MS3207 | script 本身的錯誤（型別、範圍、位址…） |
 | `internal` | MS3999 | 內部錯誤 |
 
 ```mbs
@@ -333,9 +359,9 @@ try {
 - `catch` 內發生的錯誤也往外傳，不會被同一個 `try` 的其他 `catch` 攔截。在 `catch` 內 `fail` 就是「放棄」。
 - 每個 `catch` 必須寫成 `} catch … {`（和 `}` 同一行），`try` 至少要有一個 `catch`。
 - Stop 不是錯誤，不會進 `catch`；`retry` 也不會讓 Stop 失效。MS3301（finally 超時）無法攔截。
-- `break` 可以穿過 `try` / `catch`，跳出外層迴圈。
+- `break`、`continue` 可以穿過 `try` / `catch`，作用在外層迴圈；`try` 內的 `continue` 不算錯誤，不會進 `catch`。
 
-`catch` 內（含巢狀區塊）有四個**唯讀**變數（指定它們是 MS1114）：
+`catch` 內（含巢狀區塊）有五個**唯讀**變數（指定它們是 MS1114）：
 
 | 變數 | 型別 | 內容 |
 |---|---|---|
@@ -343,12 +369,13 @@ try {
 | `error_code` | String | 代碼，如 `"MS3103"` |
 | `error_message` | String | 訊息 |
 | `error_line` | Int | 發生錯誤的行號 |
+| `error_device` | String | 發生錯誤的裝置名稱；預設裝置或和裝置無關的錯誤是 `""` |
 
 **`retry`**：只能寫在 `catch` 內（MS1116），回到所屬 `try` 的開頭重新執行。`try` 區塊每次都是新的區塊範圍，外層變數會保留，可以用來計算次數。次數沒有上限；要放棄就在 `catch` 內 `fail`。會重試的 `catch` 裡一定要有 `delay` 或 `wait`，否則警告 MS2004。
 
 **斷線後的連線**：
 
-- MS3103（斷線、連不上）後連線**立即關閉**，重新 `connect` 前的讀寫都是 MS3104。不會自動重連。
+- MS3103（斷線、連不上）後連線**立即關閉**，重新 `connect` 前的讀寫都是 MS3104。不會自動重連。共用這條連線的所有裝置都會斷線，每台要用自己的 `connect … as 名稱` 重新連線。
 - MS3102（逾時）保留連線，下一筆交易前清空接收緩衝區。拔線通常是 MS3102，不是 MS3103。
 - 所以長時間執行的寫法是：**把 `connect` 放在 `try` 開頭**，`catch comm` 等一下再 `retry`，不管是哪種通訊錯誤都會重連。
 
@@ -386,7 +413,7 @@ finally {
 ## 9. 讀取的時機與快取
 
 - 位址**出現在運算式中就是讀取**，每次求值都會送封包。
-- 同一個陳述句的一次求值中，相同的 `(unit, 空間, 起點, 長度, 型別)` 只讀一次：`let a = hr[0] + hr[0]` 只送一次 FC03。`hr[0].1` 與 `hr[0].2` 共用同一次讀取。
+- 同一個陳述句的一次求值中，相同的 `(裝置, unit, 空間, 起點, 長度, 型別)` 只讀一次：`let a = hr[0] + hr[0]` 只送一次 FC03。`hr[0].1` 與 `hr[0].2` 共用同一次讀取。
 - `wait` 的每次輪詢、`while` 的每次條件檢查都是新的求值（會重新讀）。
 - `if / else if` 的所有條件共用同一次求值的快取。
 - 不同陳述句之間**沒有快取**：要比較同一時間點的多個值，先用一個 `let` 一次讀進陣列（`let r = hr[0..3]`）。陣列沒有索引語法，需要個別值時就各讀一次。
@@ -395,6 +422,6 @@ finally {
 
 ## 10. 不支援的功能
 
-使用者自訂函式、import、goto / 標籤（用 `retry` 或外層 `loop`）、自動重試或自動重連（用 `try` / `catch` + `retry` 自己寫）、多條同時連線、格式字串、字串運算（串接、長度、子字串、取單一字元、與數字互轉、大小比較）、陣列索引 / 長度、FC22 mask write、Modbus slave 模式。需要這些時請告訴使用者目前做不到，並提出替代寫法（例如用 `repeat` 展開、用多個 `let`；要組合文字就用插值 `"{a}{b}"`）。
+使用者自訂函式、import、goto / 標籤（用 `retry` 或外層 `loop`）、自動重試或自動重連（用 `try` / `catch` + `retry` 自己寫）、平行存取多台裝置（陳述句一律依序執行）、`continue` / `break` 的標籤、格式字串、字串運算（串接、長度、子字串、取單一字元、與數字互轉、大小比較）、陣列索引 / 長度、FC22 mask write、Modbus slave 模式。需要這些時請告訴使用者目前做不到，並提出替代寫法（例如用 `repeat` 展開、用多個 `let`；要組合文字就用插值 `"{a}{b}"`）。
 
 > 字串**可以**存進變數（`let name = "Pump-1"`、`let model = hr[0..4]:ascii`），也能重新指定與比對；不支援的是上面列的字串運算。

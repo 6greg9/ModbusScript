@@ -27,7 +27,7 @@
       <Word>connect</Word><Word>tcp</Word><Word>rtu</Word><Word>unit</Word><Word>timeout</Word>
       <Word>option</Word><Word>let</Word><Word>wait</Word><Word>every</Word><Word>else</Word>
       <Word>fail</Word><Word>delay</Word><Word>expect</Word><Word>log</Word><Word>if</Word>
-      <Word>repeat</Word><Word>as</Word><Word>while</Word><Word>loop</Word><Word>break</Word>
+      <Word>repeat</Word><Word>as</Word><Word>while</Word><Word>loop</Word><Word>break</Word><Word>continue</Word>
       <Word>finally</Word><Word>not</Word><Word>and</Word><Word>or</Word>
       <Word>try</Word><Word>catch</Word><Word>retry</Word>
     </Keywords>

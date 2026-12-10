@@ -135,12 +135,14 @@ public class ScriptRunServiceTests
     {
         var p = new TransportProvider();
         var f1 = p.Get(TransportMode.Simulated);
-        var d1 = p.SimulatedDevice;
-        var t1 = f1.Create(new ConnectOptions());
-        var t2 = f1.Create(new ConnectOptions());
-        Assert.Same(t1, t2);                           // 同一次執行內重新 connect 仍是同一個裝置
+        var n1 = p.Simulation;
+        Assert.Same(n1, f1);
+        var t1 = (FakeTransport)f1.Create(new ConnectOptions());
+        var t2 = (FakeTransport)f1.Create(new ConnectOptions());
+        Assert.Same(t1.Memory(1), t2.Memory(1));       // 同一次執行內重新 connect 仍是同一台裝置
+        Assert.NotSame(t1.Memory(1), t1.Memory(2));    // 記憶體依 unit 分開（D-049）
         p.Get(TransportMode.Simulated);
-        Assert.NotSame(d1, p.SimulatedDevice);
+        Assert.NotSame(n1, p.Simulation);
         Assert.IsType<NModbusTransportFactory>(p.Get(TransportMode.Device));
     }
 

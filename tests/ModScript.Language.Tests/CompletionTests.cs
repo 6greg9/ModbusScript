@@ -91,9 +91,9 @@ public class CompletionTests
 
     [Theory]
     [InlineData("connect ▌", new[] { "tcp", "rtu" })]
-    [InlineData("connect tcp \"h\" ▌", new[] { "unit", "timeout" })]
-    [InlineData("connect rtu \"COM3\" ▌", new[] { "baud", "parity", "stopbits", "unit", "timeout" })]
-    [InlineData("connect rtu \"COM3\" baud 9600 unit 2 ▌", new[] { "parity", "stopbits", "timeout" })]
+    [InlineData("connect tcp \"h\" ▌", new[] { "unit", "timeout", "as" })]
+    [InlineData("connect rtu \"COM3\" ▌", new[] { "baud", "parity", "stopbits", "unit", "timeout", "as" })]
+    [InlineData("connect rtu \"COM3\" baud 9600 unit 2 ▌", new[] { "parity", "stopbits", "timeout", "as" })]
     [InlineData("connect rtu \"COM3\" parity ▌", new[] { "N", "E", "O" })]
     [InlineData("connect rtu \"COM3\" baud ▌", new string[0])]
     [InlineData("option ▌", new[] { "byteorder", "addressing", "write_mode", "wait_every", "ascii_order" })]

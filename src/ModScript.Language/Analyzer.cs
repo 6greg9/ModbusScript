@@ -25,6 +25,7 @@ public sealed class Analyzer
         ("error_code", StaticType.String),
         ("error_message", StaticType.String),
         ("error_line", StaticType.Int),
+        ("error_device", StaticType.String),   // D-049
     ];
 
     private sealed class VarInfo
@@ -38,7 +39,13 @@ public sealed class Analyzer
 
     private readonly List<Diagnostic> _diags = new();
     private readonly List<Dictionary<string, VarInfo>> _scopes = new();
-    private bool _connected;
+    /// <summary>依原始碼順序已經 connect 過的裝置；預設裝置為 ""（D-049）。</summary>
+    private readonly HashSet<string> _connected = new();
+    /// <summary>整個檔案中以 connect … as 宣告的裝置名稱。</summary>
+    private readonly HashSet<string> _declaredDevices = new();
+    /// <summary>整個檔案中的變數名稱（let、repeat … as），用來檢查與裝置同名。</summary>
+    private readonly HashSet<string> _allVariables = new();
+    private bool _hasDefaultConnect;
     private bool _oneBased;
     private int _loopDepth;
     private int _catchDepth;
@@ -53,6 +60,20 @@ public sealed class Analyzer
 
     private void Run(ScriptNode script)
     {
+        var all = AllStatements(script).ToList();
+        var connects = all.OfType<ConnectStmt>().ToList();
+        foreach (var c in connects)
+        {
+            if (c.Device is { } d) _declaredDevices.Add(d);
+            else _hasDefaultConnect = true;
+        }
+        foreach (var s in all)
+        {
+            if (s is LetStmt l) _allVariables.Add(l.Name);
+            else if (s is RepeatStmt { IndexName: { } idx }) _allVariables.Add(idx);
+        }
+        CheckSharedLinks(connects);
+
         PushScope();
         foreach (var s in script.Body) CheckStmt(s);
         if (script.Finally is { } f)
@@ -124,7 +145,12 @@ public sealed class Analyzer
         switch (s)
         {
             case ConnectStmt c: Connect(c); break;
-            case UnitStmt u: CheckExpr(u.Value); break;
+            case UnitStmt u:
+                CheckExpr(u.Value);
+                if (!_hasDefaultConnect && _declaredDevices.Count > 0)
+                    Error(DiagnosticCodes.NoDefaultDevice,
+                        "unit 只作用在預設裝置（沒有 as 的 connect），但這個檔案的 connect 都有名稱；有名稱的裝置請在 connect 寫 unit", u.Span);
+                break;
             case OptionStmt o: Option(o); break;
             case WriteStmt w:
                 CheckExpr(w.Value);
@@ -200,6 +226,10 @@ public sealed class Analyzer
             case BreakStmt b:
                 if (_loopDepth == 0)
                     Error(DiagnosticCodes.BreakOutsideLoop, "break 必須在 repeat / while / loop 內", b.Span);
+                break;
+            case ContinueStmt c:
+                if (_loopDepth == 0)
+                    Error(DiagnosticCodes.BreakOutsideLoop, "continue 必須在 repeat / while / loop 內", c.Span);
                 break;
             case TryStmt t: Try(t); break;
             case RetryStmt r:
@@ -316,7 +346,96 @@ public sealed class Analyzer
             Error(DiagnosticCodes.InvalidConnectOption, $"無效的 TCP 位址 \"{t}\"（格式 host 或 host:port）", c.Target.Span);
         if (c.Transport == TransportKind.Rtu && c.Target.PlainText is "")
             Error(DiagnosticCodes.InvalidConnectOption, "RTU 必須指定序列埠名稱（例如 \"COM3\"）", c.Target.Span);
-        _connected = true;
+        if (c.Device is { } dev)
+        {
+            if (_allVariables.Contains(dev))
+                Error(DiagnosticCodes.InvalidDeviceName, $"裝置名稱 '{dev}' 和變數同名；裝置與變數共用同一個命名空間", c.DeviceSpan ?? c.Span);
+            else if (ErrorVariables.Any(v => v.Name == dev))
+                Error(DiagnosticCodes.InvalidDeviceName, $"'{dev}' 是 catch 的錯誤變數，不能當裝置名稱", c.DeviceSpan ?? c.Span);
+        }
+        _connected.Add(c.Device ?? "");
+    }
+
+    // ───────────── 多台裝置（D-049） ─────────────
+
+    /// <summary>整個檔案的陳述句（含巢狀區塊與 finally），依原始碼順序。</summary>
+    private static IEnumerable<Stmt> AllStatements(ScriptNode script)
+    {
+        IEnumerable<Stmt> Walk(IEnumerable<Stmt> stmts)
+        {
+            foreach (var s in stmts)
+            {
+                yield return s;
+                var children = s switch
+                {
+                    IfStmt i => i.Branches.SelectMany(b => b.Body.Statements).Concat(i.Else?.Statements ?? []),
+                    RepeatStmt r => r.Body.Statements,
+                    WhileStmt w => w.Body.Statements,
+                    LoopStmt l => l.Body.Statements,
+                    TryStmt t => t.Body.Statements.Concat(t.Catches.SelectMany(c => c.Body.Statements)),
+                    _ => [],
+                };
+                foreach (var c in Walk(children)) yield return c;
+            }
+        }
+        return Walk(script.Body.Concat(script.Finally?.Body.Statements ?? []));
+    }
+
+    /// <summary>
+    /// 連線端點的鍵：TCP 為 tcp:主機:port（主機不分大小寫、不做 DNS 解析，省略 port 為 502），
+    /// RTU 為 rtu:埠名（不分大小寫）。端點相同的裝置共用同一條連線。TCP 位址無效時回傳 null。
+    /// </summary>
+    public static string? EndpointKey(TransportKind kind, string target)
+    {
+        if (kind == TransportKind.Rtu) return "rtu:" + target.Trim().ToUpperInvariant();
+        return TryParseTcpTarget(target, out var host, out var port) ? $"tcp:{host.ToLowerInvariant()}:{port}" : null;
+    }
+
+    /// <summary>
+    /// MS1119：不同裝置的 connect 端點相同（共用連線）時，baud、parity、stopbits、timeout 必須一致。
+    /// 只檢查沒有插值、選項都是常數的 connect；同一個裝置重新 connect 換設定是允許的。
+    /// </summary>
+    private void CheckSharedLinks(List<ConnectStmt> connects)
+    {
+        var seen = new List<(string Key, string Device, string Settings, ConnectStmt Stmt)>();
+        foreach (var c in connects)
+        {
+            if (c.Target.PlainText is not { } target || EndpointKey(c.Transport, target) is not { } key) continue;
+            if (LinkSettings(c) is not { } settings) continue;
+            var device = c.Device ?? "";
+            var other = seen.FirstOrDefault(s => s.Key == key && s.Device != device && s.Settings != settings);
+            if (other.Stmt is not null)
+            {
+                var who = other.Device == "" ? "預設裝置" : $"裝置 {other.Device}";
+                Error(DiagnosticCodes.LinkSettingsMismatch,
+                    $"\"{target}\" 和第 {other.Stmt.Span.StartLine} 行的{who}共用同一條連線，設定必須相同（{other.Settings}，這裡是 {settings}）；只有 unit 可以不同",
+                    c.Span);
+            }
+            seen.Add((key, device, settings, c));
+        }
+    }
+
+    /// <summary>共用連線時必須一致的設定（已套用預設值）；選項不是常數時回傳 null。</summary>
+    private static string? LinkSettings(ConnectStmt c)
+    {
+        TimeSpan timeout = TimeSpan.FromSeconds(1);
+        long baud = 9600, stop = 1;
+        string parity = "N";
+        foreach (var o in c.Options)
+        {
+            var v = o.Literal is null ? null : ConstEval.Evaluate(o.Literal);
+            switch (o.Key)
+            {
+                case "timeout" when v is TimeSpan t: timeout = t; break;
+                case "baud" when v is long b: baud = b; break;
+                case "stopbits" when v is long s: stop = s; break;
+                case "parity" when o.Name is { } p: parity = p; break;
+                case "unit": break;
+                default: return null;
+            }
+        }
+        var ms = $"timeout {(long)timeout.TotalMilliseconds}ms";
+        return c.Transport == TransportKind.Tcp ? ms : $"baud {baud} parity {parity} stopbits {stop} {ms}";
     }
 
     /// <summary>解析 "host" 或 "host:port"（預設 502）。</summary>
@@ -383,8 +502,23 @@ public sealed class Analyzer
         if (r.RangeEnd is { } re) CheckExpr(re);
 
         var kw = r.Space.Keyword();
-        if (!_connected)
-            Error(DiagnosticCodes.ModbusBeforeConnect, $"{kw}[...] 的 Modbus {(isWrite ? "寫入" : "讀取")}出現在第一個 connect 之前", r.Span);
+        var op = isWrite ? "寫入" : "讀取";
+        if (r.Device is { } dev)
+        {
+            if (!_declaredDevices.Contains(dev))
+                Error(DiagnosticCodes.InvalidDeviceName,
+                    _allVariables.Contains(dev)
+                        ? $"'{dev}' 是變數，不是裝置（裝置用 connect … as {dev} 宣告）"
+                        : $"未定義的裝置 '{dev}'（用 connect … as {dev} 宣告）",
+                    r.DeviceSpan ?? r.Span);
+            else if (!_connected.Contains(dev))
+                Error(DiagnosticCodes.ModbusBeforeConnect, $"{r.Display} 的 Modbus {op}出現在 connect … as {dev} 之前", r.Span);
+        }
+        else if (!_hasDefaultConnect && _declaredDevices.Count > 0)
+            Error(DiagnosticCodes.NoDefaultDevice,
+                $"{kw}[...] 沒有裝置前綴，但這個檔案的 connect 都有名稱，沒有預設裝置（請寫成 {_declaredDevices.Order().First()}.{kw}[...]）", r.Span);
+        else if (!_connected.Contains(""))
+            Error(DiagnosticCodes.ModbusBeforeConnect, $"{kw}[...] 的 Modbus {op}出現在第一個 connect 之前", r.Span);
         if (isWrite && r.Space.IsReadOnly())
             Error(DiagnosticCodes.WriteToReadOnly, $"{kw} 是唯讀空間，不能寫入", r.Span);
 

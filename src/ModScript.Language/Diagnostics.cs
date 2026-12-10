@@ -52,6 +52,9 @@ public static class DiagnosticCodes
     public const string AssignToErrorVariable = "MS1114";
     public const string InvalidCatchKind = "MS1115";
     public const string RetryOutsideCatch = "MS1116";
+    public const string InvalidDeviceName = "MS1117";
+    public const string NoDefaultDevice = "MS1118";
+    public const string LinkSettingsMismatch = "MS1119";
     public const string WhileTrue = "MS2001";
     public const string LoopWithoutBlocking = "MS2002";
     public const string UnusedVariable = "MS2003";

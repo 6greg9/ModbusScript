@@ -65,6 +65,8 @@
                                 </Grid.RowDefinitions>
                                 <TextBlock Text="TX" Foreground="{DynamicResource TxText}" FontWeight="SemiBold" />
                                 <TextBlock Grid.Column="1" Text="{Binding TxHex}" TextWrapping="Wrap" />
+                                <TextBlock Grid.Column="2" Text="{Binding DeviceText}" IsVisible="{Binding HasDevice}" Foreground="{DynamicResource MutedText}"
+                                           Margin="10,0,0,0" FontFamily="{StaticResource UiFont}" FontSize="11" VerticalAlignment="Center" />
                                 <TextBlock Classes="packetRx" Classes.failed="{Binding IsException}" Grid.Row="1" Text="RX" FontWeight="SemiBold"
                                            IsVisible="{Binding HasRx}" />
                                 <TextBlock Classes.failed="{Binding IsException}" Grid.Row="1" Grid.Column="1" Text="{Binding RxHex}" IsVisible="{Binding HasRx}" TextWrapping="Wrap" />

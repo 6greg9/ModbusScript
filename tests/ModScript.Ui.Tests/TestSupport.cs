@@ -56,7 +56,7 @@ internal static class TestSupport
 internal sealed class FixedDeviceProvider(FakeTransport device) : ITransportProvider
 {
     public FakeTransport Device { get; } = device;
-    public FakeTransport? SimulatedDevice => Device;
+    public SimulatedNetwork? Simulation => null;
     public int DeviceRequests { get; private set; }
 
     public ITransportFactory Get(TransportMode mode)

@@ -38,10 +38,10 @@ public sealed class RunLogFormatter(string scriptName, bool simulated, bool trac
                 return Finished(f);
 
             case FrameSent tx when trace:
-                return [Line(tx.Time, "TRACE", tx.Span.StartLine, $"TX {ModbusFrames.ToHex(tx.Bytes)}")];
+                return [Line(tx.Time, "TRACE", tx.Span.StartLine, $"TX {DeviceTag(tx.Device)}{ModbusFrames.ToHex(tx.Bytes)}")];
             case FrameReceived rx when trace:
                 return [Line(rx.Time, "TRACE", rx.Span.StartLine,
-                    $"RX {ModbusFrames.ToHex(rx.Bytes)}  ({Math.Round(rx.Elapsed.TotalMilliseconds).ToString(CultureInfo.InvariantCulture)} ms)")];
+                    $"RX {DeviceTag(rx.Device)}{ModbusFrames.ToHex(rx.Bytes)}  ({Math.Round(rx.Elapsed.TotalMilliseconds).ToString(CultureInfo.InvariantCulture)} ms)")];
             case LineWaiting w when trace:
                 return [Line(w.Time, "TRACE", w.Span.StartLine, $"WAIT #{w.PollCount} {w.LastValue}")];
             case TryRetried r when trace:
@@ -49,6 +49,9 @@ public sealed class RunLogFormatter(string scriptName, bool simulated, bool trac
         }
         return [];
     }
+
+    /// <summary>有名稱的裝置在封包前加上 [名稱]；預設裝置不加，既有的 trace 不變（D-049）。</summary>
+    public static string DeviceTag(string? device) => device is null ? "" : $"[{device}] ";
 
     private List<string> Finished(ScriptFinished f)
     {

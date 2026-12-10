@@ -14,6 +14,8 @@ internal sealed class TcpSlave : IAsyncDisposable
     private readonly TcpListener _listener;
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _loop;
+    private readonly ModbusFactory _factory = new();
+    private readonly IModbusSlaveNetwork _network;
     public ISlaveDataStore Store { get; }
     public int Port { get; }
 
@@ -22,12 +24,14 @@ internal sealed class TcpSlave : IAsyncDisposable
         _listener = new TcpListener(IPAddress.Loopback, 0);
         _listener.Start();
         Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
-        var factory = new ModbusFactory();
-        var network = factory.CreateSlaveNetwork(_listener);
+        _network = _factory.CreateSlaveNetwork(_listener);
         Store = store ?? new NModbus.Data.DefaultSlaveDataStore();
-        network.AddSlave(factory.CreateSlave(unit, Store));
-        _loop = Task.Run(() => network.ListenAsync(_cts.Token));
+        _network.AddSlave(_factory.CreateSlave(unit, Store));
+        _loop = Task.Run(() => _network.ListenAsync(_cts.Token));
     }
+
+    /// <summary>同一個連線上的另一個 unit（多台裝置共用連線，D-049）。</summary>
+    public void AddUnit(byte unit, ISlaveDataStore store) => _network.AddSlave(_factory.CreateSlave(unit, store));
 
     public async ValueTask DisposeAsync()
     {

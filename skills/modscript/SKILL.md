@@ -66,9 +66,10 @@ finally {
 ## 速查
 
 ```text
-connect tcp "host:port" [unit n] [timeout 1s]
-connect rtu "COM3" [baud 9600] [parity N|E|O] [stopbits 1|2] [unit n] [timeout 1s]
-unit n                       切換 slave id
+connect tcp "host:port" [unit n] [timeout 1s] [as name]
+connect rtu "COM3" [baud 9600] [parity N|E|O] [stopbits 1|2] [unit n] [timeout 1s] [as name]
+unit n                       切換預設裝置的 slave id
+name.hr[n]                   多台裝置：對 connect … as name 的裝置讀寫
 option byteorder = ABCD|CDAB|BADC|DCBA     option addressing = zero_based|one_based
 option write_mode = auto|fc16              option wait_every = 100ms
 
@@ -81,7 +82,7 @@ wait cond [every T] [timeout T] [else fail "msg"]
 delay T                      expect cond [else fail "msg"]      fail "msg"
 log "text {expr}"            只接受字串字面值；值用插值
 if c { } else if c { } else { }     repeat n [as i] { }
-while c [timeout T] { }      loop { }      break
+while c [timeout T] { }      loop { }      break      continue
 finally { }                  最後、只能一個；不可用 loop/while/無 timeout 的 wait
 ```
 
@@ -108,4 +109,4 @@ finally { }                  最後、只能一個；不可用 loop/while/無 ti
 
 ## 不支援
 
-自訂函式、import、goto / 標籤、自動重試 / 自動重連、多條同時連線、字串運算（串接、長度、子字串、與數字互轉；字串變數本身可以用）、陣列索引、格式字串（`{x:X4}`）。需要時告訴使用者，並用 `repeat`、多個 `let`、`wait` 等方式改寫；斷線後要繼續跑，用 `try` / `catch comm` + `delay` + `retry`，並把 `connect` 放在 `try` 開頭（見 language.md 第 8 節）。
+自訂函式、import、goto / 標籤、自動重試 / 自動重連、平行存取多台裝置（多台裝置可以，但依序執行）、字串運算（串接、長度、子字串、與數字互轉；字串變數本身可以用）、陣列索引、格式字串（`{x:X4}`）。需要時告訴使用者，並用 `repeat`、多個 `let`、`wait` 等方式改寫；斷線後要繼續跑，用 `try` / `catch comm` + `delay` + `retry`，並把 `connect` 放在 `try` 開頭（見 language.md 第 8 節）。

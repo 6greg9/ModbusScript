@@ -3,20 +3,47 @@ namespace ModScript.Runtime.Transport;
 /// <summary>FakeTransport 收到的一次請求。</summary>
 public sealed record FakeCall(byte FunctionCode, byte Unit, ushort Start, ushort Count, object? Values = null);
 
+/// <summary>一台模擬裝置（一個 unit）的四個位址空間。</summary>
+public sealed class FakeMemory
+{
+    public bool[] Coils { get; } = new bool[65536];
+    public bool[] DiscreteInputs { get; } = new bool[65536];
+    public ushort[] HoldingRegisters { get; } = new ushort[65536];
+    public ushort[] InputRegisters { get; } = new ushort[65536];
+}
+
 /// <summary>
 /// 記憶體內的 Modbus 裝置：四個位址空間、可預設值、可注入延遲與 exception code、記錄所有呼叫。
 /// 也會產生與 Modbus TCP 相同格式的 TX/RX 封包，讓 trace 與事件測試有實際 bytes。
+/// 預設所有 unit 共用同一份記憶體；以 <see cref="FakeTransport(Func{byte, FakeMemory})"/> 建立時依 unit 分開（模擬裝置，D-049）。
 /// </summary>
 public sealed class FakeTransport : IModbusTransport
 {
     private readonly object _gate = new();
     private readonly Dictionary<(byte fc, ushort start), byte> _exceptions = new();
+    private readonly Func<byte, FakeMemory> _memory;
     private ushort _transactionId;
 
-    public bool[] Coils { get; } = new bool[65536];
-    public bool[] DiscreteInputs { get; } = new bool[65536];
-    public ushort[] HoldingRegisters { get; } = new ushort[65536];
-    public ushort[] InputRegisters { get; } = new ushort[65536];
+    /// <summary>所有 unit 共用一份記憶體。</summary>
+    public FakeTransport()
+    {
+        var shared = new FakeMemory();
+        _memory = _ => shared;
+    }
+
+    /// <summary>每個 unit 的記憶體由 <paramref name="memoryOfUnit"/> 提供。</summary>
+    public FakeTransport(Func<byte, FakeMemory> memoryOfUnit) => _memory = memoryOfUnit;
+
+    /// <summary>指定 unit 的記憶體。</summary>
+    public FakeMemory Memory(byte unit) => _memory(unit);
+
+    /// <summary>連線時指定的 unit（沒有連線時為 1）的記憶體。</summary>
+    private FakeMemory Default => _memory(ConnectedWith?.Unit ?? 1);
+
+    public bool[] Coils => Default.Coils;
+    public bool[] DiscreteInputs => Default.DiscreteInputs;
+    public ushort[] HoldingRegisters => Default.HoldingRegisters;
+    public ushort[] InputRegisters => Default.InputRegisters;
 
     public List<FakeCall> Calls { get; } = new();
     public ConnectOptions? ConnectedWith { get; private set; }
@@ -101,16 +128,16 @@ public sealed class FakeTransport : IModbusTransport
     }
 
     public Task<bool[]> ReadCoilsAsync(byte unit, ushort start, ushort count, CancellationToken ct) =>
-        ReadBits(ModbusFunctionCodes.ReadCoils, Coils, unit, start, count, ct);
+        ReadBits(ModbusFunctionCodes.ReadCoils, _memory(unit).Coils, unit, start, count, ct);
 
     public Task<bool[]> ReadDiscreteInputsAsync(byte unit, ushort start, ushort count, CancellationToken ct) =>
-        ReadBits(ModbusFunctionCodes.ReadDiscreteInputs, DiscreteInputs, unit, start, count, ct);
+        ReadBits(ModbusFunctionCodes.ReadDiscreteInputs, _memory(unit).DiscreteInputs, unit, start, count, ct);
 
     public Task<ushort[]> ReadHoldingRegistersAsync(byte unit, ushort start, ushort count, CancellationToken ct) =>
-        ReadRegs(ModbusFunctionCodes.ReadHoldingRegisters, HoldingRegisters, unit, start, count, ct);
+        ReadRegs(ModbusFunctionCodes.ReadHoldingRegisters, _memory(unit).HoldingRegisters, unit, start, count, ct);
 
     public Task<ushort[]> ReadInputRegistersAsync(byte unit, ushort start, ushort count, CancellationToken ct) =>
-        ReadRegs(ModbusFunctionCodes.ReadInputRegisters, InputRegisters, unit, start, count, ct);
+        ReadRegs(ModbusFunctionCodes.ReadInputRegisters, _memory(unit).InputRegisters, unit, start, count, ct);
 
     private Task<bool[]> ReadBits(byte fc, bool[] store, byte unit, ushort start, ushort count, CancellationToken ct) =>
         Transact(new FakeCall(fc, unit, start, count), ModbusFrames.ReadRequest(fc, start, count), () =>
@@ -133,7 +160,7 @@ public sealed class FakeTransport : IModbusTransport
         var req = ModbusFrames.WriteSingleCoilRequest(addr, value);
         return Transact(new FakeCall(ModbusFunctionCodes.WriteSingleCoil, unit, addr, 1, value), req, () =>
         {
-            Coils[addr] = value;
+            _memory(unit).Coils[addr] = value;
             return (0, req);
         }, ct);
     }
@@ -145,7 +172,7 @@ public sealed class FakeTransport : IModbusTransport
             ModbusFrames.WriteMultipleCoilsRequest(start, values), () =>
             {
                 CheckRange(fc, start, values.Length);
-                values.CopyTo(Coils, start);
+                values.CopyTo(_memory(unit).Coils, start);
                 return (0, ModbusFrames.WriteMultipleResponse(fc, start, (ushort)values.Length));
             }, ct);
     }
@@ -155,7 +182,7 @@ public sealed class FakeTransport : IModbusTransport
         var req = ModbusFrames.WriteSingleRegisterRequest(addr, value);
         return Transact(new FakeCall(ModbusFunctionCodes.WriteSingleRegister, unit, addr, 1, value), req, () =>
         {
-            HoldingRegisters[addr] = value;
+            _memory(unit).HoldingRegisters[addr] = value;
             return (0, req);
         }, ct);
     }
@@ -167,7 +194,7 @@ public sealed class FakeTransport : IModbusTransport
             ModbusFrames.WriteMultipleRegistersRequest(start, values), () =>
             {
                 CheckRange(fc, start, values.Length);
-                values.CopyTo(HoldingRegisters, start);
+                values.CopyTo(_memory(unit).HoldingRegisters, start);
                 return (0, ModbusFrames.WriteMultipleResponse(fc, start, (ushort)values.Length));
             }, ct);
     }

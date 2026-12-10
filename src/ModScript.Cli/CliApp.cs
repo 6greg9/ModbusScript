@@ -85,11 +85,12 @@ public sealed class CliApp(TextWriter stdout, TextWriter stderr)
         }
 
         var factory = TransportFactory;
+        SimulatedNetwork? sim = null;
         if (opts.Simulate)
         {
-            var device = new FakeTransport();
-            foreach (var p in opts.Presets) p.ApplyTo(device);
-            factory = new DelegateTransportFactory(_ => device);
+            sim = new SimulatedNetwork();
+            foreach (var p in opts.Presets) sim.AddPreset(p.Device, p.ApplyTo);
+            factory = sim;
             stderr.WriteLine(opts.Presets.Count == 0
                 ? "（模擬裝置：不會連線到真實設備，所有位址初始為 0 / OFF）"
                 : $"（模擬裝置：不會連線到真實設備，預設值 {string.Join(", ", opts.Presets)}）");
@@ -109,7 +110,14 @@ public sealed class CliApp(TextWriter stdout, TextWriter stderr)
             }
             stderr.WriteLine($"（log 寫入 {log.FilePath}）");
         }
-        using (log) return await Execute(path, compiled.Script!, lines, opts.Trace, factory, log);
+        int exit;
+        using (log) exit = await Execute(path, compiled.Script!, lines, opts.Trace, factory, log);
+        if (sim is not null)
+            foreach (var d in sim.UnappliedPresetDevices)
+                stderr.WriteLine(d is null
+                    ? "（--set 沒有套用：script 沒有連線到預設裝置）"
+                    : $"（--set 沒有套用：script 沒有連線到裝置 {d}）");
+        return exit;
     }
 
     private async Task<int> Execute(string path, Language.Ast.ScriptNode script, string[] lines, bool trace, ITransportFactory factory,
@@ -262,6 +270,7 @@ public sealed class CliApp(TextWriter stdout, TextWriter stderr)
                   --log  寫入 log 檔到執行檔目錄下的 logs\（--log=路徑 指定檔案或資料夾；--log-trace 含封包）
                   --sim  使用記憶體內的模擬裝置（不連線到真實設備）
                   --set  設定模擬裝置的初始值，可重複，例如 --set hr[10]=1234 --set di[5]=ON
+                         有名稱的裝置加上前綴：--set plc.hr[0]=5
               modscript fmt <script.mbs>... [--write | --check]
                   格式化；預設輸出到 stdout（一個檔），--write 直接改檔，--check 只檢查（需要格式化時結束代碼 1）
 
@@ -296,11 +305,11 @@ public sealed class TracePrinter(TextWriter output, string[] sourceLines, bool t
                 break;
             case FrameSent f when trace:
                 EnsureHeader(f.Time, f.Span.StartLine);
-                output.WriteLine($"{Indent}TX {ModbusFrames.ToHex(f.Bytes)}");
+                output.WriteLine($"{Indent}TX {DeviceTag(f.Device)}{ModbusFrames.ToHex(f.Bytes)}");
                 break;
             case FrameReceived f when trace:
                 EnsureHeader(f.Time, f.Span.StartLine);
-                output.WriteLine($"{Indent}RX {ModbusFrames.ToHex(f.Bytes)}  ({Math.Round(f.Elapsed.TotalMilliseconds).ToString(CultureInfo.InvariantCulture)} ms)");
+                output.WriteLine($"{Indent}RX {DeviceTag(f.Device)}{ModbusFrames.ToHex(f.Bytes)}  ({Math.Round(f.Elapsed.TotalMilliseconds).ToString(CultureInfo.InvariantCulture)} ms)");
                 break;
             case LineWaiting w when trace:
                 EnsureHeader(w.Time, w.Span.StartLine);
@@ -323,6 +332,8 @@ public sealed class TracePrinter(TextWriter output, string[] sourceLines, bool t
                 break;
         }
     }
+
+    private static string DeviceTag(string? device) => RunLogFormatter.DeviceTag(device);
 
     private void Header(DateTimeOffset time, int line)
     {

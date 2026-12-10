@@ -27,8 +27,30 @@ public sealed record ScriptResult(FinishStatus Status, Diagnostic? Error, Finall
 /// </summary>
 public sealed class Interpreter
 {
-    /// <summary>陳述句結束後的流程。Retry 由 catch 內的 retry 產生，一路往外傳到所屬的 try（D-044）。</summary>
-    private enum Flow { Normal, Break, Retry }
+    /// <summary>
+    /// 陳述句結束後的流程。Retry 由 catch 內的 retry 產生，一路往外傳到所屬的 try（D-044）；
+    /// Continue 往外傳到最內層的迴圈，進入下一次迭代（D-050）。
+    /// </summary>
+    private enum Flow { Normal, Break, Continue, Retry }
+
+    /// <summary>一條開著的連線。端點相同的裝置共用同一條（D-049）。</summary>
+    private sealed class Link(string key, ConnectOptions options, IModbusTransport transport)
+    {
+        public string Key { get; } = key;
+        public ConnectOptions Options { get; } = options;
+        public IModbusTransport Transport { get; } = transport;
+        /// <summary>綁在這條連線上的裝置數；降到 0 時關閉。</summary>
+        public int Devices { get; set; }
+        /// <summary>已關閉（MS3103 或沒有裝置使用）。綁在上面的裝置之後的讀寫都是 MS3104。</summary>
+        public bool Closed { get; set; }
+    }
+
+    /// <summary>一台裝置：綁定的連線與 unit。預設裝置的 unit 由 unit 陳述句控制（_defaultUnit）。</summary>
+    private sealed class DeviceState(Link link, byte unit)
+    {
+        public Link Link { get; } = link;
+        public byte Unit { get; } = unit;
+    }
 
     private sealed class Scope(Scope? parent)
     {
@@ -56,7 +78,7 @@ public sealed class Interpreter
         public void Declare(string name, Value v) => _vars[name] = v;
     }
 
-    private readonly record struct ReadKey(byte Unit, AddressSpace Space, ushort Start, ushort Count, DataType Type);
+    private readonly record struct ReadKey(string Device, byte Unit, AddressSpace Space, ushort Start, ushort Count, DataType Type);
 
     /// <summary>一次陳述句求值的內容：用於封包標記的位置與讀取快取。</summary>
     private sealed class EvalContext(SourceSpan span, Dictionary<ReadKey, object>? cache = null)
@@ -73,8 +95,12 @@ public sealed class Interpreter
     private readonly Stopwatch _clock = new();
     private int _started;
 
-    private IModbusTransport? _transport;
-    private byte _unit = 1;
+    /// <summary>裝置名稱 → 綁定；預設裝置的鍵為 ""（D-049）。</summary>
+    private readonly Dictionary<string, DeviceState> _devices = new();
+    /// <summary>開著的連線。</summary>
+    private readonly List<Link> _links = new();
+    private byte _defaultUnit = 1;
+    private string? _frameDevice;
     private ByteOrder _byteOrder = ByteOrder.ABCD;
     private bool _asciiLowFirst;   // option ascii_order = BA（D-047）
     private bool _oneBased;
@@ -140,11 +166,8 @@ public sealed class Interpreter
         if (_script.Finally is { } finallyBlock)
             fin = await RunFinally(finallyBlock, root).ConfigureAwait(false);
 
-        if (_transport is not null)
-        {
-            try { await _transport.DisposeAsync().ConfigureAwait(false); } catch { /* 關閉時的錯誤不影響結果 */ }
-            _transport = null;
-        }
+        foreach (var link in _links.ToList())
+            await CloseLink(link).ConfigureAwait(false);   // 關閉時的錯誤不影響結果
 
         Emit(new ScriptFinished(Now, status, error, fin));
         Events.Complete();
@@ -208,8 +231,8 @@ public sealed class Interpreter
         }
         catch (ScriptFailureException f)
         {
-            // MS3103 之後連線已不能用，立即關閉；重新 connect 前的讀寫一律 MS3104（D-044）
-            if (f.Diagnostic.Code == RuntimeCodes.ConnectionError) await DropConnection().ConfigureAwait(false);
+            // MS3103 之後連線已不能用，立即關閉；共用這條連線的裝置在重新 connect 前的讀寫一律 MS3104（D-044、D-049）
+            if (f.Diagnostic.Code == RuntimeCodes.ConnectionError && f.Link is Link link) await CloseLink(link).ConfigureAwait(false);
             Emit(new LineExited(Now, s.Span, LineResult.Failed));
             throw;
         }
@@ -235,7 +258,7 @@ public sealed class Interpreter
                 var v = await Eval(u.Value, scope, new EvalContext(u.Span), ct);
                 if (v is not IntValue { V: >= 1 and <= 247 } iv)
                     throw ScriptFailureException.At(u.Value.Span, RuntimeCodes.ValueOutOfRange, $"unit 必須是 1–247 的整數，這裡是 {v}");
-                _unit = (byte)iv.V;
+                _defaultUnit = (byte)iv.V;   // 只影響預設裝置（D-049）
                 return Flow.Normal;
             }
             case OptionStmt o: ApplyOption(o); return Flow.Normal;
@@ -288,6 +311,7 @@ public sealed class Interpreter
             case WhileStmt w: return await While(w, scope, ct);
             case LoopStmt l: return await Loop(l, scope, ct);
             case BreakStmt: return Flow.Break;
+            case ContinueStmt: return Flow.Continue;
             case TryStmt t: return await Try(t, scope, ct);
             case RetryStmt: return Flow.Retry;
         }
@@ -302,14 +326,24 @@ public sealed class Interpreter
 
     // ───────────── connect / option ─────────────
 
+    /// <summary>
+    /// connect（D-018、D-049）：先解除這個名稱原本的綁定（沒有其他裝置使用那條連線時就關閉），
+    /// 再找同一端點已開啟的連線共用（設定必須一致，不送封包）；沒有就開新的。
+    /// 所以對同一個名稱再 connect 一次一定會重連。失敗時這個裝置維持未連線。
+    /// </summary>
     private async ValueTask Connect(ConnectStmt c, Scope scope, CancellationToken ct)
     {
+        var key = c.Device ?? "";
         var target = await Interpolate(c.Target, scope, new EvalContext(c.Span), ct);
         var opts = new ConnectOptions { Kind = c.Transport == TransportKind.Tcp ? ConnectionKind.Tcp : ConnectionKind.Rtu };
         if (c.Transport == TransportKind.Tcp)
         {
             if (!Analyzer.TryParseTcpTarget(target, out var host, out var port))
-                throw ScriptFailureException.At(c.Target.Span, RuntimeCodes.ConnectionError, $"無效的 TCP 位址 \"{target}\"");
+            {
+                await Unbind(key).ConfigureAwait(false);
+                throw new ScriptFailureException(new Diagnostic(Severity.Error, RuntimeCodes.ConnectionError,
+                    $"無效的 TCP 位址 \"{target}\"", c.Target.Span)) { Device = c.Device };
+            }
             opts = opts with { Target = host, Port = port };
         }
         else opts = opts with { Target = target };
@@ -331,50 +365,79 @@ public sealed class Interpreter
             };
         }
 
-        if (_transport is not null)
-        {
-            _transport.Frame -= OnFrame;
-            try { await _transport.DisposeAsync(); } catch { }
-            _transport = null;
-        }
+        await Unbind(key).ConfigureAwait(false);
 
-        var transport = _factory.Create(opts);
-        transport.Frame += OnFrame;
-        try
+        var endpoint = opts.EndpointKey;
+        var link = _links.FirstOrDefault(l => !l.Closed && l.Key == endpoint);
+        if (link is not null)
         {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(opts.Timeout + TimeSpan.FromSeconds(opts.Kind == ConnectionKind.Tcp ? 0 : 1));
+            if (!link.Options.SameLinkSettings(opts))
+                throw new ScriptFailureException(new Diagnostic(Severity.Error, RuntimeCodes.LinkSettingsMismatch,
+                    $"\"{target}\" 和已開啟的連線共用同一個端點，設定必須相同（{link.Options.LinkSettingsText}，這裡是 {opts.LinkSettingsText}）；只有 unit 可以不同",
+                    c.Span)) { Device = c.Device };
+        }
+        else
+        {
+            var transport = _factory.Create(opts);
+            transport.Frame += OnFrame;
             try
             {
-                await transport.ConnectAsync(opts, timeout.Token).ConfigureAwait(false);
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(opts.Timeout + TimeSpan.FromSeconds(opts.Kind == ConnectionKind.Tcp ? 0 : 1));
+                try
+                {
+                    await transport.ConnectAsync(opts, timeout.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    throw new TimeoutException($"連線逾時（{ValueFormatter.FormatDuration(opts.Timeout)}）");
+                }
             }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            catch (OperationCanceledException) { transport.Frame -= OnFrame; await SafeDispose(transport); throw; }
+            catch (Exception ex)
             {
-                throw new TimeoutException($"連線逾時（{ValueFormatter.FormatDuration(opts.Timeout)}）");
+                transport.Frame -= OnFrame;
+                await SafeDispose(transport);
+                throw new ScriptFailureException(new Diagnostic(Severity.Error, RuntimeCodes.ConnectionError,
+                    $"無法連線到 {opts}{DeviceSuffix(c.Device)}：{ex.Message}", c.Span)) { Device = c.Device };
             }
+            link = new Link(endpoint, opts, transport);
+            _links.Add(link);
         }
-        catch (OperationCanceledException) { await SafeDispose(transport); throw; }
-        catch (Exception ex)
-        {
-            await SafeDispose(transport);
-            throw ScriptFailureException.At(c.Span, RuntimeCodes.ConnectionError, $"無法連線到 {opts}：{ex.Message}");
-        }
-        _transport = transport;
-        _unit = opts.Unit;
+
+        link.Devices++;
+        _devices[key] = new DeviceState(link, opts.Unit);
+        if (c.Device is null) _defaultUnit = opts.Unit;
+        (_factory as IDeviceBindingListener)?.DeviceBound(c.Device, opts);
     }
+
+    private static string DeviceSuffix(string? device) => device is null ? "" : $"（裝置 {device}）";
 
     private static async ValueTask SafeDispose(IModbusTransport t)
     {
         try { await t.DisposeAsync(); } catch { }
     }
 
-    private async ValueTask DropConnection()
+    /// <summary>解除裝置的綁定；沒有其他裝置使用那條連線時關閉它。</summary>
+    private async ValueTask Unbind(string key)
     {
-        if (_transport is not { } t) return;
-        _transport = null;
-        t.Frame -= OnFrame;
-        await SafeDispose(t).ConfigureAwait(false);
+        if (!_devices.Remove(key, out var d) || d.Link.Closed) return;
+        if (--d.Link.Devices <= 0) await CloseLink(d.Link).ConfigureAwait(false);
     }
+
+    /// <summary>關閉連線。綁在上面的裝置保留綁定，之後的讀寫是 MS3104，直到各自重新 connect。</summary>
+    private async ValueTask CloseLink(Link link)
+    {
+        if (link.Closed) return;
+        link.Closed = true;
+        _links.Remove(link);
+        link.Transport.Frame -= OnFrame;
+        await SafeDispose(link.Transport).ConfigureAwait(false);
+    }
+
+    /// <summary>位址目前送往的 unit（預設裝置依 unit 陳述句；未連線時為 0，Io 會先以 MS3104 失敗）。</summary>
+    private byte UnitOf(string? device) =>
+        device is null ? _defaultUnit : _devices.TryGetValue(device, out var d) ? d.Unit : (byte)0;
 
     private void ApplyOption(OptionStmt o)
     {
@@ -574,6 +637,7 @@ public sealed class Interpreter
             catchScope.Declare("error_code", new StringValue(d.Code));
             catchScope.Declare("error_message", new StringValue(d.Message));
             catchScope.Declare("error_line", new IntValue(d.Span.StartLine));
+            catchScope.Declare("error_device", new StringValue(caught.Device ?? ""));   // D-049
 
             // catch 內的錯誤往外傳，不會被同一個 try 的其他 catch 攔截
             var flow = await ExecBlock(clause.Body, catchScope, ct).ConfigureAwait(false);
@@ -705,15 +769,15 @@ public sealed class Interpreter
     private async ValueTask<Value> Read(RegRef r, Scope scope, EvalContext ctx, CancellationToken ct)
     {
         var a = await Resolve(r, scope, ctx, ct, isWrite: false);
-        var key = new ReadKey(_unit, r.Space, a.Start, a.Count, r.EffectiveType);
+        var key = new ReadKey(r.Device ?? "", UnitOf(r.Device), r.Space, a.Start, a.Count, r.EffectiveType);
         if (!ctx.Cache.TryGetValue(key, out var raw))
         {
             raw = r.Space switch
             {
-                AddressSpace.Coil => await Io(r.Span, ctx, ModbusFunctionCodes.ReadCoils, (t, c) => t.ReadCoilsAsync(_unit, a.Start, a.Count, c), ct),
-                AddressSpace.DiscreteInput => await Io(r.Span, ctx, ModbusFunctionCodes.ReadDiscreteInputs, (t, c) => t.ReadDiscreteInputsAsync(_unit, a.Start, a.Count, c), ct),
-                AddressSpace.HoldingRegister => await Io(r.Span, ctx, ModbusFunctionCodes.ReadHoldingRegisters, (t, c) => t.ReadHoldingRegistersAsync(_unit, a.Start, a.Count, c), ct),
-                _ => (object)await Io(r.Span, ctx, ModbusFunctionCodes.ReadInputRegisters, (t, c) => t.ReadInputRegistersAsync(_unit, a.Start, a.Count, c), ct),
+                AddressSpace.Coil => await Io(r, ctx, ModbusFunctionCodes.ReadCoils, (t, u, c) => t.ReadCoilsAsync(u, a.Start, a.Count, c), ct),
+                AddressSpace.DiscreteInput => await Io(r, ctx, ModbusFunctionCodes.ReadDiscreteInputs, (t, u, c) => t.ReadDiscreteInputsAsync(u, a.Start, a.Count, c), ct),
+                AddressSpace.HoldingRegister => await Io(r, ctx, ModbusFunctionCodes.ReadHoldingRegisters, (t, u, c) => t.ReadHoldingRegistersAsync(u, a.Start, a.Count, c), ct),
+                _ => (object)await Io(r, ctx, ModbusFunctionCodes.ReadInputRegisters, (t, u, c) => t.ReadInputRegistersAsync(u, a.Start, a.Count, c), ct),
             };
             ctx.Cache[key] = raw;
         }
@@ -737,8 +801,12 @@ public sealed class Interpreter
         return new ArrayValue(items);
     }
 
-    private static ScriptFailureException ShortResponse(RegRef r) =>
-        ScriptFailureException.At(r.Span, RuntimeCodes.ConnectionError, "回應的資料長度不足");
+    private ScriptFailureException ShortResponse(RegRef r) =>
+        new(new Diagnostic(Severity.Error, RuntimeCodes.ConnectionError, $"回應的資料長度不足{DeviceSuffix(r.Device)}", r.Span))
+        {
+            Device = r.Device,
+            Link = _devices.TryGetValue(r.Device ?? "", out var d) ? d.Link : null,
+        };
 
     // ───────────── 寫入 ─────────────
 
@@ -753,12 +821,12 @@ public sealed class Interpreter
             if (!r.IsRange)
             {
                 var b = Operations.ToBit(v, r.Span);
-                await Io(r.Span, ctx, ModbusFunctionCodes.WriteSingleCoil, async (t, c) => { await t.WriteSingleCoilAsync(_unit, a.Start, b, c); return 0; }, ct);
+                await Io(r, ctx, ModbusFunctionCodes.WriteSingleCoil, async (t, u, c) => { await t.WriteSingleCoilAsync(u, a.Start, b, c); return 0; }, ct);
                 return;
             }
             var arr = RequireArray(v, a.Elements, r);
             var bits = arr.Items.Select(x => Operations.ToBit(x, r.Span)).ToArray();
-            await Io(r.Span, ctx, ModbusFunctionCodes.WriteMultipleCoils, async (t, c) => { await t.WriteMultipleCoilsAsync(_unit, a.Start, bits, c); return 0; }, ct);
+            await Io(r, ctx, ModbusFunctionCodes.WriteMultipleCoils, async (t, u, c) => { await t.WriteMultipleCoilsAsync(u, a.Start, bits, c); return 0; }, ct);
             return;
         }
 
@@ -767,7 +835,7 @@ public sealed class Interpreter
         {
             // read-modify-write：FC03 讀 → 改 bit → FC06 寫（fc16 模式用 FC16）
             var on = Operations.ToBit(v, r.Span);
-            var cur = await Io(r.Span, ctx, ModbusFunctionCodes.ReadHoldingRegisters, (t, c) => t.ReadHoldingRegistersAsync(_unit, a.Start, 1, c), ct);
+            var cur = await Io(r, ctx, ModbusFunctionCodes.ReadHoldingRegisters, (t, u, c) => t.ReadHoldingRegistersAsync(u, a.Start, 1, c), ct);
             if (cur.Length < 1) throw ShortResponse(r);
             var nv = on ? (ushort)(cur[0] | (1 << bit)) : (ushort)(cur[0] & ~(1 << bit));
             await WriteRegisters(r, a.Start, [nv], ctx, ct);
@@ -798,9 +866,9 @@ public sealed class Interpreter
     private async ValueTask WriteRegisters(RegRef r, ushort start, ushort[] regs, EvalContext ctx, CancellationToken ct)
     {
         if (regs.Length == 1 && !_forceFc16)
-            await Io(r.Span, ctx, ModbusFunctionCodes.WriteSingleRegister, async (t, c) => { await t.WriteSingleRegisterAsync(_unit, start, regs[0], c); return 0; }, ct);
+            await Io(r, ctx, ModbusFunctionCodes.WriteSingleRegister, async (t, u, c) => { await t.WriteSingleRegisterAsync(u, start, regs[0], c); return 0; }, ct);
         else
-            await Io(r.Span, ctx, ModbusFunctionCodes.WriteMultipleRegisters, async (t, c) => { await t.WriteMultipleRegistersAsync(_unit, start, regs, c); return 0; }, ct);
+            await Io(r, ctx, ModbusFunctionCodes.WriteMultipleRegisters, async (t, u, c) => { await t.WriteMultipleRegistersAsync(u, start, regs, c); return 0; }, ct);
     }
 
     private ushort[] EncodeChecked(Value v, DataType type, RegRef r)
@@ -829,31 +897,42 @@ public sealed class Interpreter
 
     // ───────────── Modbus 呼叫 ─────────────
 
-    private async ValueTask<T> Io<T>(SourceSpan span, EvalContext ctx, byte fc,
-        Func<IModbusTransport, CancellationToken, Task<T>> op, CancellationToken ct)
+    /// <summary>對 <paramref name="r"/> 所屬的裝置送出一筆交易。op 的參數為 (transport, unit, token)。</summary>
+    private async ValueTask<T> Io<T>(RegRef r, EvalContext ctx, byte fc,
+        Func<IModbusTransport, byte, CancellationToken, Task<T>> op, CancellationToken ct)
     {
-        var t = _transport ?? throw ScriptFailureException.At(span, RuntimeCodes.NotConnected, "尚未連線（請先執行 connect）");
+        var span = r.Span;
+        var device = r.Device;
+        if (!_devices.TryGetValue(device ?? "", out var d) || d.Link.Closed)
+            throw new ScriptFailureException(new Diagnostic(Severity.Error, RuntimeCodes.NotConnected,
+                device is null ? "尚未連線（請先執行 connect）" : $"裝置 {device} 尚未連線（請先執行 connect … as {device}）", span))
+            { Device = device };
+
+        var link = d.Link;
+        var unit = device is null ? _defaultUnit : d.Unit;
+        var suffix = DeviceSuffix(device);
         _frameSpan = ctx.Span;
+        _frameDevice = device;
         try
         {
-            return await op(t, ct).ConfigureAwait(false);
+            return await op(link.Transport, unit, ct).ConfigureAwait(false);
         }
         catch (ModbusProtocolException ex)
         {
             throw new ScriptFailureException(new ModbusDiagnostic(Severity.Error, RuntimeCodes.ModbusException,
-                $"Modbus 例外回應：FC{ex.FunctionCode:D2} exception {ex.ExceptionCode:D2} ({ModbusFunctionCodes.ExceptionName(ex.ExceptionCode)})",
-                span, ex.FunctionCode, ex.ExceptionCode));
+                $"Modbus 例外回應{suffix}：FC{ex.FunctionCode:D2} exception {ex.ExceptionCode:D2} ({ModbusFunctionCodes.ExceptionName(ex.ExceptionCode)})",
+                span, ex.FunctionCode, ex.ExceptionCode)) { Device = device };
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (TimeoutException)
         {
             throw new ScriptFailureException(new ModbusDiagnostic(Severity.Error, RuntimeCodes.ModbusTimeout,
-                $"Modbus 逾時：FC{fc:D2} 沒有回應", span, fc, null));
+                $"Modbus 逾時{suffix}：FC{fc:D2} 沒有回應", span, fc, null)) { Device = device };
         }
         catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException or InvalidOperationException or OperationCanceledException)
         {
             throw new ScriptFailureException(new ModbusDiagnostic(Severity.Error, RuntimeCodes.ConnectionError,
-                $"連線錯誤：FC{fc:D2} {ex.Message}", span, fc, null));
+                $"連線錯誤{suffix}：FC{fc:D2} {ex.Message}", span, fc, null)) { Device = device, Link = link };
         }
     }
 
@@ -863,11 +942,11 @@ public sealed class Interpreter
         if (dir == FrameDirection.Tx)
         {
             _lastTx = now;
-            Emit(new FrameSent(now, _frameSpan, bytes));
+            Emit(new FrameSent(now, _frameSpan, bytes, _frameDevice));
         }
         else
         {
-            Emit(new FrameReceived(now, _frameSpan, bytes, now - _lastTx));
+            Emit(new FrameReceived(now, _frameSpan, bytes, now - _lastTx, _frameDevice));
         }
     }
 }

@@ -608,3 +608,186 @@ hr[200..204]:ascii = "OK"            // 不足的部分補 0x00
 - GUI 與 GUI 測試採用跨平台 `net10.0`。Avalonia Fluent 主題與平台服務提供系統主題、檔案選擇和視窗生命週期，程式碼編輯器使用 AvaloniaEdit。
 - 檔案選擇、儲存確認等對話框改用非同步呼叫。維持原有腳本、模擬、除錯、封包、log、設定檔格式與快照命令。
 - GUI 測試透過 Avalonia Headless 執行，影像測試使用 Skia 驗證編輯器的繪圖。
+
+## 多連線
+
+**D-049 一支 script 同時連多台裝置：`connect … as 名稱`**
+SPEC 第 10 節把多連線列為之後的擴充（`connect plc1 tcp …`、`plc1.hr[0]`）。目前新的 `connect` 會關閉前一個連線（D-018），同一支 script 不能同時操作「TCP 的 PLC + RTU 的電表」，也不能從一台讀值寫到另一台。
+同一條匯流排或 gateway 後面的多台裝置，用 `unit` 就能處理，不需要這個功能。
+
+語法改用 `as` 放在最後，不採用 SPEC 草稿的 `connect plc1 tcp …`：既有的 `connect` 一個字都不用改，`as` 本來就是關鍵字（`repeat … as i`）。
+
+```
+connect tcp "192.168.1.10:502" as plc
+connect rtu "COM3" baud 19200 unit 3 as meter
+connect rtu "COM3" baud 19200 unit 5 as inverter   // 和 meter 共用 COM3
+
+plc.coil[0] = ON
+wait meter.ir[0]:f32 > 220.0 timeout 5s else fail "電壓沒上來"
+inverter.hr[10] = plc.hr[0]
+expect inverter.hr[11].3 == ON
+```
+
+文法：
+
+```
+connectStmt : 'connect' transport=('tcp' | 'rtu') STRING connOpt* ('as' device=ID)? ;
+regRef      : (device=ID '.')? space=('coil' | 'di' | 'hr' | 'ir')
+              '[' expr ('..' expr)? ']' ('.' INT)? (':' dtype)? ;
+```
+
+裝置：
+
+- **一個名稱代表「連線 + unit」**。`connect … unit 3 as meter` 之後，`meter.hr[0]` 一定送到 unit 3，不必往前找哪一行切過 `unit`。有名稱的裝置不接受 `unit` 陳述句；同一個埠上要用另一個 unit，就再宣告一個名稱。
+- 不寫 `as` 的是**預設裝置**，不加前綴的位址（`hr[0]`）與 `unit` 陳述句都作用在它身上，行為和現在完全相同。既有 script 不受影響。
+- 名稱必須是識別字（不能用運算式算出來），整個檔案共用，不受區塊範圍限制（D-008）：`try` 內的 `connect … as plc`，`finally` 也能用 `plc.coil[0]`。
+- 名稱和變數共用同一個命名空間：同一個名稱不能既是裝置又是變數（`let`、`repeat … as`），也不能是 `error_kind` 等 `catch` 變數。
+- MS1108 改成依裝置判定：依原始碼順序，在 `connect … as plc` 之前出現 `plc.hr[0]` 是 MS1108；預設裝置照舊。
+
+共用連線（transport）：
+
+- 端點相同的裝置共用同一個 transport：TCP 以 `(主機, port)` 判斷（主機不分大小寫，不做 DNS 解析；省略 port 視為 502），RTU 以埠名判斷（不分大小寫）。理由：一個序列埠只能開一次；很多 PLC 與 gateway 限制同時連線數，同一個端點開多條 TCP 連線可能被拒。
+- 共用時，`baud`、`parity`、`stopbits`、`timeout` 必須一致，只有 `unit` 可以不同。位址字串沒有插值時由靜態檢查（MS1119），有插值時在執行期檢查（MS3207）。
+- MS1119 只比對**不同名稱**的 `connect`：同一個裝置重新 `connect` 時換 `timeout` 是允許的（既有 script 會這樣寫），那時舊連線已經關閉，不算共用。
+- `connect … as X` 的順序：先解除 `X` 原本的綁定（沒有其他裝置使用那個 transport 時就關閉它），再找同一端點已開啟的 transport：有就共用（不送任何封包），沒有就開新的。所以對同一個名稱再 `connect` 一次一定會重連，和現在一樣。
+- 不寫 `as` 的 `connect` 就是重新綁定預設裝置，D-018 的「新的 `connect` 會關閉前一個連線」縮小成「關閉預設裝置原本的連線」。
+
+連線狀態（延伸 D-044）：
+
+- MS3103 關閉的是 **transport**：共用這個 transport 的所有裝置都變成未連線，之後讀寫是 MS3104，訊息附裝置名稱。
+- 重新 `connect` 只恢復那一個名稱。例如 `meter` 斷線後重新 `connect … as meter`，COM3 會重新開啟，但 `inverter` 仍綁在已經關閉的舊 transport 上，要自己再 `connect` 一次。理由同 D-044 的「不自動重連」：哪一台在什麼時候重連，要寫在 script 裡，trace 才看得到。
+- MS3102（逾時）照舊保留連線，只清空接收緩衝區。共用 RTU 埠時，一台沒回應不影響同一個埠上的其他台。
+- `finally` 結束後關閉所有 transport。
+
+執行順序：**不做並行**。所有讀寫依原始碼順序逐筆送出；`wait plc.hr[0] == meter.ir[0]` 的每次輪詢就是依序讀兩台。並行會讓 trace 的順序、斷點、Step、讀取快取都要重新定義，目前沒有需要。
+
+讀取快取（D-015）：鍵加上裝置，變成 `(裝置, unit, 空間, 起始位址, 長度, 型別)`。
+
+`catch`（使用者擔心會不會變太複雜）：
+
+- **錯誤類別不變，不新增語法。** 不做 `catch comm(plc)` 這類依裝置過濾的寫法：類別 × 裝置的組合會變多，而且 `check` 類別（`wait` 逾時）本來就可能同時牽涉兩台，沒辦法歸給某一台。需要分辨時，在 `catch` 內用 `if error_device == "meter"`。
+- 新增一個唯讀變數 `error_device`（String）：發生錯誤的 Modbus 交易屬於哪個裝置；預設裝置或和裝置無關的錯誤（`check`、`script`、`fail`）是 `""`。MS1114 一併涵蓋它。
+- `retry` 的語意不變（回到 `try` 開頭）。真正變複雜的是「斷的是哪一台、要重連哪幾台」，這是多台裝置本來就有的問題，不是 `catch` 造成的。建議兩種寫法：
+
+一、所有 `connect` 放在 `try` 開頭，任何一台斷線就全部重連。最簡單，適合幾台裝置一起完成同一件事（例如測試台）：
+
+```
+let failures = 0
+try {
+    connect tcp "192.168.1.10:502" timeout 2s as plc
+    connect rtu "COM3" baud 19200 unit 3 timeout 500ms as meter
+    let failures = 0
+    loop {
+        wait plc.di[0] == ON
+        plc.hr[10]:f32 = meter.ir[0]:f32
+        wait plc.di[0] == OFF
+    }
+} catch comm {
+    let failures = failures + 1
+    log "{error_device} 通訊失敗第 {failures} 次：{error_message}"
+    if failures >= 10 {
+        fail "連續 10 次通訊失敗，放棄"
+    }
+    delay 5s
+    retry
+}
+finally {
+    plc.coil[0] = OFF
+}
+```
+
+二、可有可無的裝置用內層 `try` 包住，失敗時略過這一輪，不影響主要裝置：
+
+```
+loop {
+    wait plc.di[0] == ON
+    let v = 0.0
+    try {
+        let v = meter.ir[0]:f32
+    } catch comm {
+        log "電表沒回應，這一輪寫 0：{error_message}"
+        delay 100ms
+    }
+    plc.hr[10]:f32 = v
+    wait plc.di[0] == OFF
+}
+```
+
+  第二種寫法的限制：電表若是 MS3103（斷線）而不是 MS3102（逾時），之後每一輪都是 MS3104。要讓它自己恢復，把 `meter` 的 `connect` 放進內層 `try`（每輪重連，序列埠開埠約需數十毫秒），或在內層 `catch` 內 `if error_code == "MS3104"` 時重新 `connect`（這個 `connect` 失敗時錯誤會往外傳）。文件要把這兩種寫法都寫進 cookbook。
+
+靜態檢查：
+
+| 代碼 | 嚴重度 | 規則 |
+|---|---|---|
+| MS1108 | Error | （擴充）依裝置判定：在該裝置的第一個 `connect` 之前讀寫它 |
+| MS1114 | Error | （擴充）在 `catch` 內指定 `error_device` |
+| MS1117 | Error | 裝置名稱錯誤：使用沒有任何 `connect … as` 宣告的名稱、與變數或 `catch` 變數同名 |
+| MS1118 | Error | 檔案中所有 `connect` 都有名稱，卻使用了不加前綴的位址或 `unit` 陳述句（沒有預設裝置可用） |
+| MS1119 | Error | 不同裝置的 `connect` 端點相同、設定卻不一致（`baud`、`parity`、`stopbits`、`timeout`）；只檢查沒有插值的位址字串與常數選項 |
+
+執行期：
+
+| 代碼 | 類別 | 意義 |
+|---|---|---|
+| MS3104 | `comm` | （擴充）訊息附裝置名稱：「裝置 meter 尚未連線」 |
+| MS3207 | `script` | 執行期才知道端點（位址字串有插值）時，和共用同一個 transport 的裝置設定不一致 |
+
+事件與顯示：
+
+- `FrameSent` / `FrameReceived` 增加 `Device`（`string?`，預設裝置為 null）。
+- CLI trace：有名稱的裝置在 `TX` / `RX` 後面加上 `[名稱]`；預設裝置照舊，既有的 golden trace 不變。
+- `run --set`：`--set plc.hr[0]=5` 設定該裝置的初始值；不加前綴的設定預設裝置。
+- log 檔（D-046）的 `TRACE` 行與 CLI trace 相同，加上 `[名稱]`。
+- GUI：封包面板在有名稱的裝置的 TX 行右側顯示裝置名稱（預設裝置不顯示，所以只用預設裝置時畫面和以前一樣）；自動完成在運算式與行首列出裝置名稱，打 `plc.` 自動列出 `coil di hr ir`（行首只列可寫入的 `coil hr`），connect 選項後面列 `as`。
+- 模擬裝置（`--sim` / GUI）：每個端點一個 FakeTransport，記憶體依 `(端點, unit)` 分開，才能模擬共用 RTU 埠的兩台裝置。預設裝置用 `unit` 切換時也一樣分開（現在所有 unit 共用一份），模擬才和真實的多台裝置一致。`showcase.mbs` 第 6 段寫入 unit 2 的值不再出現在 unit 1；它沒有 golden trace，實作時要確認它仍然跑得完。`--set` 不加前綴時設定預設裝置 `connect` 時的 unit。
+
+使用者已確認：模擬裝置的記憶體依 unit 分開（含預設裝置）。
+
+實作備註：
+
+- 模擬裝置改由 `SimulatedNetwork`（Runtime/Transport）提供：它是 `ITransportFactory`，每次 `Create` 建立一個 `FakeTransport`，記憶體向它取 `(端點, unit)`；同一次執行內重新 connect 仍是同一份記憶體。`--set` 的初始值透過新的 `IDeviceBindingListener` 在裝置第一次 connect 時放進去（重新 connect 不再套用，保留 script 寫入的值）。CLI 在結束後提醒沒有套用的 `--set`（script 沒有連到那台裝置）。
+- `FakeTransport()` 照舊所有 unit 共用一份記憶體（既有測試依賴這個行為）；`FakeTransport(Func<byte, FakeMemory>)` 依 unit 分開。
+- GUI 的 `ITransportProvider.SimulatedDevice`（`FakeTransport`）改成 `Simulation`（`SimulatedNetwork`）。
+- 行首的 ID 現在可能是裝置前綴，parser 要看到下一個 token 才知道不是 `.`；語法錯誤指回行首的 ID，訊息照舊是「未知的陳述句或關鍵字」（D-005）。
+- 測試：`tests/ModScript.Language.Tests/MultiDeviceLanguageTests.cs`（語法、靜態檢查、格式化、自動完成）、`tests/ModScript.Runtime.Tests/MultiDeviceTests.cs`（共用連線、斷線、快取、模擬裝置、CLI、NModbus）、`tests/ModScript.Ui.Tests/MultiDeviceModelTests.cs`（封包面板）。
+
+不做：
+
+- 並行執行、每台各自的執行緒。
+- 每台各自的 `option`（`byteorder`、`addressing` 仍是全域）。之後有需要時，可以考慮改成 `connect` 的選項（`connect … byteorder CDAB as plc`）。
+- 動態名稱、裝置陣列、`use plc { }` 區塊（隱含的「目前裝置」和 `unit` 一樣容易讓人看錯）。
+- 自動重連、連線狀態查詢（理由同 D-044）。
+
+影響範圍：文法、AST（`ConnectStmt.Device`、`RegRef.Device`）、AstBuilder、Analyzer、Interpreter（裝置表、transport 參考計數、快取鍵）、FakeTransport、事件、CLI（trace、`--set`）、GUI（封包面板、自動完成）、Formatter（`as` 前後空白）、`skills/modscript/references/`（language、diagnostics、cookbook）、`docs/wiki`、SPEC 第 4、5、10 節。
+
+## 迴圈
+
+**D-050 `continue`**
+依使用者要求新增。`loop` 內「這一輪條件不符就跳過」目前只能把剩下的陳述句整段包進 `if`，巢狀變深。
+
+```
+loop {
+    wait di[0] == ON
+    if ir[0] > 800 {
+        log "超過上限，這一輪跳過"
+        wait di[0] == OFF
+        continue
+    }
+    coil[0] = ON
+    wait di[0] == OFF
+    coil[0] = OFF
+}
+```
+
+語意：
+
+- 結束這一次迭代，進入**最內層**迴圈（`repeat` / `while` / `loop`）的下一次迭代。`repeat` 的索引加一；`while` 重新判斷條件（也會檢查 `timeout`）。
+- 和 `break` 一樣可以穿過 `if`、`try`、`catch`：`try` 內的 `continue` 讓 `try` 直接結束（不算錯誤，不進 `catch`）；`catch` 內的 `continue` 結束 `catch` 後進入下一次迭代。
+- 迭代之間仍然至少間隔 1ms（D-017）。
+- 不在迴圈內 → MS1107（訊息改成指出 `continue`；不另開代碼，規則和 `break` 完全相同）。`finally` 內可以用在 `repeat` 裡，和 `break` 一樣。
+- MS2002（迴圈沒有會阻塞的陳述句）不考慮 `continue`：`loop { if x { continue }  delay 1s }` 在 `x` 一直成立時是忙碌迴圈，但這要看執行期的值，靜態檢查判斷不了；1ms 的最小間隔仍然有效。
+- 不支援標籤（`continue outer`），理由同 D-044 不採用 goto。
+
+影響：`continue` 成為保留字，既有 script 用它當變數名稱會變成語法錯誤。自動完成只在迴圈內列出（和 `break` 相同）；語法高亮加上 `continue`。
+
+測試：`MultiDeviceLanguageTests`（語法、MS1107、自動完成）、`MultiDeviceTests`（`repeat`、`while`、`try` / `catch` 內的 `continue`）。

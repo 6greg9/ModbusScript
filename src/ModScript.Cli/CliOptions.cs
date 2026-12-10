@@ -66,10 +66,13 @@ public sealed record CliOptions(string Path, bool Trace, bool Json, bool Simulat
     }
 }
 
-/// <summary>模擬裝置的初始值：coil/di = ON|OFF|1|0，hr/ir = -32768–65535（負數以 16 位元二補數存入）。</summary>
-public sealed record SimPreset(string Space, ushort Address, ushort Value)
+/// <summary>
+/// 模擬裝置的初始值：coil/di = ON|OFF|1|0，hr/ir = -32768–65535（負數以 16 位元二補數存入）。
+/// Device 為裝置前綴（plc.hr[0]=5）；沒有前綴時是預設裝置（D-049）。
+/// </summary>
+public sealed record SimPreset(string Space, ushort Address, ushort Value, string? Device = null)
 {
-    private static readonly Regex Pattern = new(@"^(coil|di|hr|ir)\[(\d+)\]=(.+)$", RegexOptions.CultureInvariant);
+    private static readonly Regex Pattern = new(@"^(?:([A-Za-z_][A-Za-z_0-9]*)\.)?(coil|di|hr|ir)\[(\d+)\]=(.+)$", RegexOptions.CultureInvariant);
 
     public static bool TryParse(string text, out SimPreset preset, out string? error)
     {
@@ -78,16 +81,17 @@ public sealed record SimPreset(string Space, ushort Address, ushort Value)
         var m = Pattern.Match(text.Replace(" ", ""));
         if (!m.Success)
         {
-            error = $"--set 格式錯誤：{text}（例如 hr[10]=1234、coil[0]=ON）";
+            error = $"--set 格式錯誤：{text}（例如 hr[10]=1234、coil[0]=ON、plc.hr[0]=5）";
             return false;
         }
-        var space = m.Groups[1].Value;
-        if (!ushort.TryParse(m.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var addr))
+        var device = m.Groups[1].Success ? m.Groups[1].Value : null;
+        var space = m.Groups[2].Value;
+        if (!ushort.TryParse(m.Groups[3].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var addr))
         {
             error = $"--set 位址超出 0–65535：{text}";
             return false;
         }
-        var raw = m.Groups[3].Value;
+        var raw = m.Groups[4].Value;
         ushort value;
         if (space is "coil" or "di")
         {
@@ -113,24 +117,28 @@ public sealed record SimPreset(string Space, ushort Address, ushort Value)
             }
             value = (ushort)(v < 0 ? (short)v : v);
         }
-        preset = new SimPreset(space, addr, value);
+        preset = new SimPreset(space, addr, value, device);
         return true;
     }
 
-    public void ApplyTo(FakeTransport device)
+    public void ApplyTo(FakeMemory memory)
     {
         switch (Space)
         {
-            case "coil": device.Coils[Address] = Value != 0; break;
-            case "di": device.DiscreteInputs[Address] = Value != 0; break;
-            case "hr": device.HoldingRegisters[Address] = Value; break;
-            default: device.InputRegisters[Address] = Value; break;
+            case "coil": memory.Coils[Address] = Value != 0; break;
+            case "di": memory.DiscreteInputs[Address] = Value != 0; break;
+            case "hr": memory.HoldingRegisters[Address] = Value; break;
+            default: memory.InputRegisters[Address] = Value; break;
         }
     }
 
-    public override string ToString() => Space is "coil" or "di"
-        ? $"{Space}[{Address}]={(Value != 0 ? "ON" : "OFF")}"
-        : $"{Space}[{Address}]={Value}";
+    public override string ToString()
+    {
+        var prefix = Device is null ? "" : Device + ".";
+        return Space is "coil" or "di"
+            ? $"{prefix}{Space}[{Address}]={(Value != 0 ? "ON" : "OFF")}"
+            : $"{prefix}{Space}[{Address}]={Value}";
+    }
 }
 
 /// <summary>check --json 的輸出格式。</summary>

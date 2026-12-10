@@ -18,8 +18,10 @@ public sealed record ScriptStarted(DateTimeOffset Time) : ExecEvent(Time);
 public sealed record LineEntered(DateTimeOffset Time, SourceSpan Span, IReadOnlyList<int> LoopIterations) : ExecEvent(Time);
 public sealed record LineExited(DateTimeOffset Time, SourceSpan Span, LineResult Result) : ExecEvent(Time);
 public sealed record LineWaiting(DateTimeOffset Time, SourceSpan Span, int PollCount, string LastValue) : ExecEvent(Time);
-public sealed record FrameSent(DateTimeOffset Time, SourceSpan Span, byte[] Bytes) : ExecEvent(Time);
-public sealed record FrameReceived(DateTimeOffset Time, SourceSpan Span, byte[] Bytes, TimeSpan Elapsed) : ExecEvent(Time);
+/// <summary>送出的封包。Device 為裝置名稱，預設裝置為 null（D-049）。</summary>
+public sealed record FrameSent(DateTimeOffset Time, SourceSpan Span, byte[] Bytes, string? Device = null) : ExecEvent(Time);
+/// <summary>收到的封包。Device 為裝置名稱，預設裝置為 null（D-049）。</summary>
+public sealed record FrameReceived(DateTimeOffset Time, SourceSpan Span, byte[] Bytes, TimeSpan Elapsed, string? Device = null) : ExecEvent(Time);
 public sealed record LogEmitted(DateTimeOffset Time, SourceSpan Span, string Message) : ExecEvent(Time);
 public sealed record Paused(DateTimeOffset Time, SourceSpan Span, PauseReason Reason) : ExecEvent(Time);
 /// <summary>try 攔截到錯誤（D-044）。CatchSpan 為處理它的 catch 子句；Kind 為錯誤本身的類別。</summary>

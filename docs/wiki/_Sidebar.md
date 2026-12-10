@@ -8,3 +8,4 @@
 - [5. finally 與錯誤處理](05-Errors-and-Finally.md)
 - [6. 完整範例](06-Examples.md)
 - [7. 常見錯誤](07-Pitfalls.md)
+- [8. 多台裝置](08-Multiple-Devices.md)

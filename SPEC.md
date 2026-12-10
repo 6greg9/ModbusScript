@@ -10,7 +10,7 @@ ModScript 是一個用來操作 Modbus 裝置的腳本語言與執行器。
 ## 1. 範圍
 
 ### 要做
-- 語言：連線、讀寫 coil / discrete input / input register / holding register、變數、運算式、`wait`、`delay`、`expect`、`log`、`if`、`repeat`、`while`、`loop`、`break`、`finally`
+- 語言：連線、讀寫 coil / discrete input / input register / holding register、變數、運算式、`wait`、`delay`、`expect`、`log`、`if`、`repeat`、`while`、`loop`、`break`、`continue`（D-050）、`finally`
 - 傳輸：Modbus TCP、Modbus RTU（serial）
 - 執行器：逐陳述句執行、執行事件（行進入/離開、封包、log）、Run / Step / Pause / Stop、斷點
 - 工具：CLI 執行器（含 trace 輸出）、之後的 GUI（逐行高亮 + 封包面板）
@@ -137,13 +137,17 @@ finally {
 
 範圍與型別並用時，`hr[0..3]:f32` 表示 2 個 f32（共 4 個暫存器），範圍長度必須是型別暫存器數的整數倍。
 
+裝置前綴（D-049）：`名稱.hr[n]` 讀寫以 `connect … as 名稱` 宣告的裝置，所有修飾照常使用（`plc.hr[0..3]:f32`、`plc.hr[100].3`）。不加前綴的位址作用在預設裝置（沒有 `as` 的 `connect`）。
+
 ### 4.4 陳述句
 
 | 陳述句 | 語意 |
 |---|---|
-| `connect tcp "host:port" [unit n] [timeout T]` | 建立 TCP 連線。預設 port 502、unit 1、timeout 1s |
-| `connect rtu "COM3" [baud n] [parity N\|E\|O] [stopbits 1\|2] [unit n] [timeout T]` | 建立 RTU 連線。預設 9600、N、1 |
-| `unit expr` | 切換 slave id（1–247） |
+| `connect tcp "host:port" [unit n] [timeout T] [as name]` | 建立 TCP 連線。預設 port 502、unit 1、timeout 1s |
+| `connect rtu "COM3" [baud n] [parity N\|E\|O] [stopbits 1\|2] [unit n] [timeout T] [as name]` | 建立 RTU 連線。預設 9600、N、1 |
+| `unit expr` | 切換預設裝置的 slave id（1–247） |
+
+`as name`（D-049）：宣告一台有名稱的裝置（連線 + unit），之後用 `name.hr[0]` 存取；同一支 script 可以有多台。端點相同的裝置共用同一條連線，設定必須一致。有名稱的裝置不受 `unit` 陳述句影響。所有讀寫依序執行，不並行。
 | `option key = value` | 見 4.7 |
 | `reg = expr` | 寫入 |
 | `let name = expr` | 宣告或重新指定變數 |
@@ -157,6 +161,7 @@ finally {
 | `while expr [timeout T] { }` | 條件迴圈；超過 timeout 視為失敗 |
 | `loop { }` | 明確的無窮迴圈，只能靠 `break`、`fail` 或 Stop 結束 |
 | `break` | 跳出最內層迴圈 |
+| `continue` | 結束這一次迭代，進入最內層迴圈的下一次（D-050） |
 | `finally { }` | 只能出現一次，且必須在檔案最後。見 6.4 |
 
 ### 4.5 運算式
@@ -179,7 +184,7 @@ finally {
 
 `not a == b` 解析為 `not (a == b)`。`and`、`or` 為短路求值。
 
-**位址出現在運算式中即為讀取。** 同一個陳述句的一次求值中，相同的 `(unit, 空間, 起始位址, 長度, 型別)` 只讀一次（快取在該次求值內）。`wait` 每次輪詢都是新的一次求值。
+**位址出現在運算式中即為讀取。** 同一個陳述句的一次求值中，相同的 `(裝置, unit, 空間, 起始位址, 長度, 型別)` 只讀一次（快取在該次求值內）。`wait` 每次輪詢都是新的一次求值。
 
 ### 4.6 字串插值
 
@@ -212,9 +217,10 @@ stmt         : connectStmt | unitStmt | optionStmt
              | writeStmt   | letStmt
              | waitStmt    | delayStmt | expectStmt | failStmt | logStmt
              | ifStmt      | repeatStmt | whileStmt | loopStmt | breakStmt
+             | continueStmt                                   // D-050
              ;
 
-connectStmt  : 'connect' transport=('tcp' | 'rtu') STRING connOpt* ;
+connectStmt  : 'connect' transport=('tcp' | 'rtu') STRING connOpt* ('as' device=ID)? ;   // as：D-049
 connOpt      : key=('unit' | 'timeout' | ID) literal ;      // ID: baud, parity, stopbits
 unitStmt     : 'unit' expr ;
 optionStmt   : 'option' ID '=' (ID | literal) ;
@@ -233,8 +239,9 @@ repeatStmt   : 'repeat' expr ('as' ID)? block ;
 whileStmt    : 'while' expr ('timeout' expr)? block ;
 loopStmt     : 'loop' block ;
 breakStmt    : 'break' ;
+continueStmt : 'continue' ;
 
-regRef       : space=('coil' | 'di' | 'hr' | 'ir')
+regRef       : (device=ID '.')? space=('coil' | 'di' | 'hr' | 'ir')    // 裝置前綴：D-049
                '[' expr ('..' expr)? ']'
                ('.' INT)?
                (':' dtype)? ;
@@ -353,8 +360,8 @@ Script 的結束狀態：`Completed`、`Failed`、`Stopped`。
 | MS1104 | Error | bit 索引不在 0–15 |
 | MS1105 | Error | 常數範圍 `a > b`，或長度超過協定上限（讀 coil/di 2000、讀暫存器 125、寫 coil 1968、寫暫存器 123） |
 | MS1106 | Error | 範圍長度不是型別暫存器數的整數倍 |
-| MS1107 | Error | `break` 不在迴圈內 |
-| MS1108 | Error | 在第一個 `connect` 之前執行 Modbus 讀寫 |
+| MS1107 | Error | `break`（或 `continue`，D-050）不在迴圈內 |
+| MS1108 | Error | 在第一個 `connect` 之前執行 Modbus 讀寫（D-049 後依裝置判定） |
 | MS1109 | Error | `delay`/`every`/`timeout` 的值不是 Duration（可在編譯期判定時） |
 | MS1110 | Error | 未知的 `option` key 或值 |
 | MS1111 | Error | `finally` 內使用 `loop`、`while` 或沒有 timeout 的 `wait` |
@@ -483,7 +490,7 @@ modscript run script.mbs [--trace]    # 執行；--trace 顯示行號與封包
 - 字串插值格式（`{x:X4}`）
 - 相鄰位址讀取自動合併
 - FC22（Mask Write Register）取代 bit 的 read-modify-write
-- 多連線（`connect plc1 tcp ...`、`plc1.hr[0]`）
+- 多連線（已實作，見 docs/decisions.md D-049：`connect ... as plc1`、`plc1.hr[0]`）
 - `foreach x in [..]`
 - HSL Communication transport
 - Language Server（VS Code 語法高亮、診斷、補全）

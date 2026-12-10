@@ -50,6 +50,8 @@ public static class ScriptCompletion
         public List<Block> Stack { get; } = [new Block(BlockKind.Other)];   // [0] 為檔案最外層
         public Block? LastClosed { get; set; }
         public bool HasFinally { get; set; }
+        /// <summary>檔案中以 connect … as 宣告的裝置（整個檔案共用，D-049）。</summary>
+        public List<string> Devices { get; } = new();
 
         public bool InLoop => Stack.Any(b => b.Kind == BlockKind.Loop);
         public bool InCatch => Stack.Any(b => b.Kind == BlockKind.Catch);
@@ -85,9 +87,22 @@ public static class ScriptCompletion
         while (p > 0 && IsIdentChar(ctx[p - 1])) p--;
         var prefix = ctx[p..];
         if (prefix.Length > 0 && char.IsDigit(prefix[0])) return null;   // 數字、時間（500ms）
-        if (p > 0 && ctx[p - 1] == '.') return null;                     // bit 索引、範圍
 
         var state = Analyze(text, lineStart);
+        if (p > 0 && ctx[p - 1] == '.')
+        {
+            // plc.▌：裝置後面接位址空間（D-049）；其他的 .（bit 索引、範圍）不補全
+            int q = p - 1;
+            while (q > 0 && IsIdentChar(ctx[q - 1])) q--;
+            var name = ctx[q..(p - 1)];
+            if (name.Length == 0 || !state.Devices.Contains(name)) return null;
+            var head = Lex(ctx[..q]);
+            bool statementStart = scan.Kind != LineKind.Interpolation && head.All(t => t.Text == "}");
+            var spaces = (statementStart ? new[] { "coil", "hr" } : Spaces)
+                .Select(sp => CompletionCatalog.Keyword(sp, CompletionKind.AddressSpace)).ToList();
+            return new CompletionResult(lineStart + ctxStart + p, prefix, spaces, true);
+        }
+
         var tokens = Lex(ctx[..p]);
         var (items, trigger) = scan.Kind == LineKind.Interpolation
             ? WithTypes(Expression(tokens, state, []), tokens)
@@ -165,6 +180,7 @@ public static class ScriptCompletion
         lexer.RemoveErrorListeners();
         var all = lexer.GetAllTokens().Where(t => t.Channel == TokenConstants.DefaultChannel).ToList();
         state.HasFinally = all.Any(t => IsKeyword(t, "finally"));
+        CollectDevices(all, text.AsSpan(0, lineStart).Count('\n') + 1, state);
 
         var line = new List<IToken>();
         foreach (var t in all)
@@ -214,6 +230,28 @@ public static class ScriptCompletion
             }
             else if (t.Text == "}") Pop(state);
         }
+    }
+
+    /// <summary>connect … as 名稱（游標所在的第 <paramref name="cursorLine"/> 行除外）。</summary>
+    private static void CollectDevices(List<IToken> all, int cursorLine, State state)
+    {
+        var line = new List<IToken>();
+        void Flush()
+        {
+            if (line.Count > 0 && IsKeyword(line[0], "connect") && line[0].Line != cursorLine)
+            {
+                int i = line.FindIndex(t => IsKeyword(t, "as"));
+                if (i >= 0 && i + 1 < line.Count && line[i + 1].Type == ModScriptLexer.ID && !state.Devices.Contains(line[i + 1].Text))
+                    state.Devices.Add(line[i + 1].Text);
+            }
+            line.Clear();
+        }
+        foreach (var t in all)
+        {
+            if (t.Type == ModScriptLexer.NL) Flush();
+            else line.Add(t);
+        }
+        Flush();
     }
 
     private static BlockKind KindOf(IToken first) => first.Text switch
@@ -301,6 +339,7 @@ public static class ScriptCompletion
                 return WithTypes(Expression(rest.Skip(1).ToList(), state, ["as"], logic: false), rest);   // 次數是整數
 
             case "coil" or "di" or "hr" or "ir":
+            case var _ when first.Type == ModScriptLexer.ID && rest.Count >= 3 && rest[1].Text == "." && state.Devices.Contains(first.Text):
                 int assign = rest.FindIndex(t => t.Text == "=");
                 var exprTokens = assign < 0 ? rest : rest.Skip(assign + 1).ToList();
                 if (assign < 0 && EndsOperand(last)) return (null, false);   // hr[0]▌ 後面只能接 = 或 :
@@ -337,6 +376,7 @@ public static class ScriptCompletion
         if (rest.Count == 1) return [CompletionCatalog.Keyword("tcp"), CompletionCatalog.Keyword("rtu")];
         if (rest.Count < 3 || rest[2].Type != ModScriptLexer.STRING) return null;
         var opts = rest.Skip(3).ToList();
+        if (opts.Any(t => IsKeyword(t, "as"))) return null;   // as 之後是裝置名稱
         if (opts.Count % 2 == 1)
             return opts[^1].Text == "parity"
                 ? CompletionCatalog.ParityValues.Select(v => new CompletionItem(v.Value, CompletionKind.Option, v.Description)).ToList()
@@ -344,7 +384,9 @@ public static class ScriptCompletion
         var allowed = rest[1].Text == "rtu" ? new[] { "baud", "parity", "stopbits", "unit", "timeout" } : ["unit", "timeout"];
         var used = opts.Where((_, i) => i % 2 == 0).Select(t => t.Text).ToHashSet();
         return allowed.Where(o => !used.Contains(o))
-            .Select(o => new CompletionItem(o, CompletionKind.Option, CompletionCatalog.ConnectOptions[o])).ToList();
+            .Select(o => new CompletionItem(o, CompletionKind.Option, CompletionCatalog.ConnectOptions[o]))
+            .Append(new CompletionItem("as", CompletionKind.Keyword, CompletionCatalog.ConnectAs))
+            .ToList();
     }
 
     /// <summary>
@@ -385,6 +427,7 @@ public static class ScriptCompletion
 
         var items = new List<CompletionItem>();
         items.AddRange(state.VisibleVariables().Select(v => new CompletionItem(v, CompletionKind.Variable, "變數")));
+        items.AddRange(state.Devices.Select(d => new CompletionItem(d, CompletionKind.Device, CompletionCatalog.DeviceDescription)));
         if (state.InCatch)
             items.AddRange(CompletionCatalog.ErrorVariables.Select(v => new CompletionItem(v.Key, CompletionKind.Variable, v.Value)));
         items.AddRange(Spaces.Select(s => CompletionCatalog.Keyword(s, CompletionKind.AddressSpace)));
@@ -429,12 +472,13 @@ public static class ScriptCompletion
     {
         var words = new List<string> { "connect", "unit", "option", "let", "wait", "delay", "expect", "fail", "log", "if", "repeat" };
         if (!state.InFinally) words.AddRange(["while", "loop"]);       // MS1111
-        if (state.InLoop) words.Add("break");
+        if (state.InLoop) words.AddRange(["break", "continue"]);
         words.Add("try");
         if (state.InCatch && !state.InFinally) words.Add("retry");
         if (state.AtTopLevel && !state.HasFinally) words.Add("finally");
         var items = words.Select(w => CompletionCatalog.Keyword(w)).ToList();
         items.AddRange(new[] { "coil", "hr" }.Select(s => CompletionCatalog.Keyword(s, CompletionKind.AddressSpace)));   // 可寫入的空間
+        items.AddRange(state.Devices.Select(d => new CompletionItem(d, CompletionKind.Device, CompletionCatalog.DeviceDescription)));
         return items;
     }
 }

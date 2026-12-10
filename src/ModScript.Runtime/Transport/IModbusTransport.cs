@@ -22,6 +22,28 @@ public sealed record ConnectOptions
     public override string ToString() => Kind == ConnectionKind.Tcp
         ? $"tcp {Target}:{Port} unit {Unit}"
         : $"rtu {Target} {BaudRate} {Parity.ToString()[0]} {(StopBits == StopBits.Two ? 2 : 1)} unit {Unit}";
+
+    /// <summary>端點的鍵；相同的裝置共用同一個 transport（與 Analyzer.EndpointKey 相同的規則，D-049）。</summary>
+    public string EndpointKey => Kind == ConnectionKind.Tcp
+        ? $"tcp:{Target.ToLowerInvariant()}:{Port}"
+        : "rtu:" + Target.Trim().ToUpperInvariant();
+
+    /// <summary>共用 transport 時必須一致的設定（unit 以外）。</summary>
+    public bool SameLinkSettings(ConnectOptions other) =>
+        Kind == other.Kind && Timeout == other.Timeout
+        && (Kind == ConnectionKind.Tcp || (BaudRate == other.BaudRate && Parity == other.Parity && StopBits == other.StopBits));
+
+    /// <summary>共用 transport 時必須一致的設定（訊息用）。</summary>
+    public string LinkSettingsText
+    {
+        get
+        {
+            var ms = $"timeout {(long)Timeout.TotalMilliseconds}ms";
+            return Kind == ConnectionKind.Tcp
+                ? ms
+                : $"baud {BaudRate} parity {Parity.ToString()[0]} stopbits {(StopBits == StopBits.Two ? 2 : 1)} {ms}";
+        }
+    }
 }
 
 public interface IModbusTransport : IAsyncDisposable
@@ -40,10 +62,21 @@ public interface IModbusTransport : IAsyncDisposable
     event Action<FrameDirection, byte[]>? Frame;
 }
 
-/// <summary>由 connect 陳述句建立 transport。</summary>
+/// <summary>由 connect 陳述句建立 transport。端點相同的裝置共用同一個 transport，所以每個端點只呼叫一次（D-049）。</summary>
 public interface ITransportFactory
 {
     IModbusTransport Create(ConnectOptions options);
+}
+
+/// <summary>
+/// transport factory 可以另外實作這個介面，在每次 connect 成功（含共用既有連線）時得知裝置綁到哪個端點。
+/// 模擬裝置用它把 --set 的初始值放到對的 (端點, unit)。
+/// </summary>
+public interface IDeviceBindingListener
+{
+    /// <param name="device">裝置名稱；預設裝置為 null。</param>
+    /// <param name="options">連線選項，Unit 為這個裝置的 unit。</param>
+    void DeviceBound(string? device, ConnectOptions options);
 }
 
 public sealed class DelegateTransportFactory(Func<ConnectOptions, IModbusTransport> create) : ITransportFactory

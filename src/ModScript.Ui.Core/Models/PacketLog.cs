@@ -6,16 +6,21 @@ using ModScript.Runtime.Transport;
 
 namespace ModScript.Ui.Core.Models;
 
-/// <summary>一次 Modbus 交易（TX + 對應的 RX）。</summary>
+/// <summary>一次 Modbus 交易（TX + 對應的 RX）。Device 為裝置名稱，預設裝置為 null（D-049）。</summary>
 public sealed partial class PacketTransaction : ObservableObject
 {
-    public PacketTransaction(TimeSpan time, byte[] tx)
+    public PacketTransaction(TimeSpan time, byte[] tx, string? device = null)
     {
         Time = time;
         Tx = tx;
+        Device = device;
     }
 
     public TimeSpan Time { get; }
+    public string? Device { get; }
+    public bool HasDevice => Device is not null;
+    /// <summary>封包旁顯示的裝置名稱；預設裝置不顯示。</summary>
+    public string DeviceText => Device ?? "";
     public byte[] Tx { get; }
     public string TxHex => ModbusFrames.ToHex(Tx);
     public string TimeText => Time.TotalSeconds.ToString("0.000", CultureInfo.InvariantCulture) + "s";
@@ -143,7 +148,7 @@ public sealed class PacketLog
             case FrameSent f:
             {
                 var g = GroupFor(f.Span.StartLine, f.Time);
-                g.Transactions.Add(new PacketTransaction(Rel(f.Time), f.Bytes));
+                g.Transactions.Add(new PacketTransaction(Rel(f.Time), f.Bytes, f.Device));
                 Count++;
                 TotalTransactions++;
                 if (g.IsWait) TrimWait(g);
@@ -156,7 +161,7 @@ public sealed class PacketLog
                 var t = g.Transactions.LastOrDefault(x => x.Rx is null);
                 if (t is null)
                 {
-                    t = new PacketTransaction(Rel(r.Time), []);
+                    t = new PacketTransaction(Rel(r.Time), [], r.Device);
                     g.Transactions.Add(t);
                     Count++;
                     TotalTransactions++;

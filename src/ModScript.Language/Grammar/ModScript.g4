@@ -1,6 +1,6 @@
 grammar ModScript;
 
-// 與 SPEC.md 第 5 節相同，差異記錄於 docs/decisions.md（D-001、D-002、D-044）。
+// 與 SPEC.md 第 5 節相同，差異記錄於 docs/decisions.md（D-001、D-002、D-044、D-049、D-050）。
 
 // ================= parser =================
 script       : NL* (stmt (NL+ stmt)*)? NL* (finallyBlock NL*)? EOF ;
@@ -10,11 +10,12 @@ block        : '{' NL* (stmt NL+)* '}' ;
 stmt         : connectStmt | unitStmt | optionStmt
              | writeStmt   | letStmt
              | waitStmt    | delayStmt | expectStmt | failStmt | logStmt
-             | ifStmt      | repeatStmt | whileStmt | loopStmt | breakStmt
+             | ifStmt      | repeatStmt | whileStmt | loopStmt | breakStmt | continueStmt
              | tryStmt     | retryStmt
              ;
 
-connectStmt  : 'connect' transport=('tcp' | 'rtu') STRING connOpt* ;
+// as：有名稱的裝置（D-049）
+connectStmt  : 'connect' transport=('tcp' | 'rtu') STRING connOpt* ('as' device=ID)? ;
 connOpt      : key=('unit' | 'timeout' | ID) (literal | ID) ;   // ID: baud, parity, stopbits；值可為 ID（parity N）
 unitStmt     : 'unit' expr ;
 optionStmt   : 'option' ID '=' (ID | literal) ;
@@ -33,6 +34,7 @@ repeatStmt   : 'repeat' expr ('as' ID)? block ;
 whileStmt    : 'while' expr ('timeout' expr)? block ;
 loopStmt     : 'loop' block ;
 breakStmt    : 'break' ;
+continueStmt : 'continue' ;   // D-050
 
 // try / catch / retry（D-044）。類別名稱是否有效由 Analyzer 檢查（MS1115）
 tryStmt      : 'try' block catchClause+ ;
@@ -40,7 +42,7 @@ catchClause  : 'catch' (errorKind (',' errorKind)*)? block ;
 errorKind    : ID | 'fail' ;
 retryStmt    : 'retry' ;
 
-regRef       : space=('coil' | 'di' | 'hr' | 'ir')
+regRef       : (device=ID '.')? space=('coil' | 'di' | 'hr' | 'ir')    // 裝置前綴（D-049）
                '[' expr ('..' expr)? ']'
                ('.' INT)?
                (':' dtype)? ;

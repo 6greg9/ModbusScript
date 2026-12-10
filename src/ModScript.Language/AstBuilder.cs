@@ -83,6 +83,7 @@ internal sealed class AstBuilder
                 SpanOf(c)),
             P.LoopStmtContext c => new LoopStmt(BuildBlock(c.block()), SpanOf(c)),
             P.BreakStmtContext c => new BreakStmt(SpanOf(c)),
+            P.ContinueStmtContext c => new ContinueStmt(SpanOf(c)),
             P.TryStmtContext c => BuildTry(c),
             P.RetryStmtContext c => new RetryStmt(SpanOf(c)),
             _ =>throw new InvalidOperationException($"未處理的陳述句 {child.GetType().Name}"),
@@ -100,7 +101,9 @@ internal sealed class AstBuilder
             string? name = lit is null ? o.ID().LastOrDefault()?.GetText() : null;
             opts.Add(new ConnectOption(o.key.Text, lit, name, SpanOf(o.key), SpanOf(o)));
         }
-        return new ConnectStmt(kind, target, opts, SpanOf(c));
+        return c.device is { } dev
+            ? new ConnectStmt(kind, target, opts, SpanOf(c), dev.Text, SpanOf(dev))
+            : new ConnectStmt(kind, target, opts, SpanOf(c));
     }
 
     private OptionStmt BuildOption(P.OptionStmtContext c)
@@ -223,7 +226,8 @@ internal sealed class AstBuilder
                 "i32" => DataType.I32, "f32" => DataType.F32, "ascii" => DataType.Ascii, _ => DataType.F64,
             }
             : null;
-        return new RegRef(space, index, end, bit, bitSpan, type, SpanOf(c));
+        return new RegRef(space, index, end, bit, bitSpan, type, SpanOf(c),
+            c.device?.Text, c.device is { } dev ? SpanOf(dev) : null);
     }
 
     private Expr BuildLiteral(P.LiteralContext l)

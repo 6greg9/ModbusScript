@@ -75,6 +75,6 @@ public interface ITransportProvider
 {
     ITransportFactory Get(TransportMode mode);
 
-    /// <summary>最近一次模擬執行所用的裝置（檢視或測試用）。</summary>
-    FakeTransport? SimulatedDevice { get; }
+    /// <summary>最近一次模擬執行所用的模擬裝置（檢視或測試用）。</summary>
+    SimulatedNetwork? Simulation { get; }
 }

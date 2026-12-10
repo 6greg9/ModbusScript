@@ -190,6 +190,42 @@ public class CliTests : IDisposable
     }
 
     [Fact]
+    public async Task RunSim_MultiDevice_PresetsTraceAndUnappliedWarning()
+    {
+        var p = WriteScript("""
+            connect tcp "10.0.0.1" as plc
+            connect rtu "COM3" unit 3 as meter
+            connect rtu "COM3" unit 4 as inverter
+            plc.hr[1] = meter.ir[1] + inverter.ir[1] + plc.hr[0]
+            log "{plc.hr[1]}"
+            """);
+        var (code, stdout, stderr) = await Cli(["run", p, "--trace", "--sim",
+            "--set", "plc.hr[0]=5", "--set", "meter.ir[1]=7", "--set", "ghost.hr[0]=1"]);
+        Assert.True(code == 0, stderr);
+        Assert.Contains("LOG 12", stdout);                         // inverter.ir[1] 是另一個 unit，仍為 0
+        Assert.Contains("TX [plc] ", stdout);
+        Assert.Contains("RX [meter] ", stdout);
+        Assert.Contains("預設值 plc.hr[0]=5, meter.ir[1]=7, ghost.hr[0]=1", stderr);
+        Assert.Contains("（--set 沒有套用：script 沒有連線到裝置 ghost）", stderr);
+    }
+
+    [Theory]
+    [InlineData("plc.hr[3]=1", "plc", "plc.hr[3]=1")]
+    [InlineData("coil[0]=ON", null, "coil[0]=ON")]
+    [InlineData("_m2.coil[0]=1", "_m2", "_m2.coil[0]=ON")]
+    public void SimPreset_DevicePrefix(string text, string? device, string shown)
+    {
+        Assert.True(SimPreset.TryParse(text, out var p, out var err), err);
+        Assert.Equal((device, shown), (p.Device, p.ToString()));
+    }
+
+    [Theory]
+    [InlineData("2plc.hr[0]=1")]
+    [InlineData("plc..hr[0]=1")]
+    [InlineData("plc.foo[0]=1")]
+    public void SimPreset_InvalidDevicePrefix(string text) => Assert.False(SimPreset.TryParse(text, out _, out _));
+
+    [Fact]
     public async Task RunSim_UsesSimulatedDevice_WithPresets()
     {
         var real = new FakeTransport { ConnectFailure = new IOException("不應該連線到真實裝置") };

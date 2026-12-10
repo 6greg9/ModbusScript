@@ -23,10 +23,11 @@ finally {
 | [1. 快速開始](01-Getting-Started.md) | 建置工具、寫第一支 script、用模擬裝置試跑 |
 | [2. 位址與資料型別](02-Addresses-and-Types.md) | `coil` / `di` / `ir` / `hr`、範圍、bit、32 位元與浮點數、字串 |
 | [3. 變數、運算與 log](03-Variables-and-Expressions.md) | `let`、運算子、字串插值 |
-| [4. 等待與流程控制](04-Control-Flow.md) | `wait`、`delay`、`expect`、`if`、`repeat`、`while`、`loop` |
+| [4. 等待與流程控制](04-Control-Flow.md) | `wait`、`delay`、`expect`、`if`、`repeat`、`while`、`loop`、`break`、`continue` |
 | [5. finally 與錯誤處理](05-Errors-and-Finally.md) | 安全復歸、`try` / `catch` / `retry`、斷線重連 |
 | [6. 完整範例](06-Examples.md) | 從需求到 script 的實際寫法 |
 | [7. 常見錯誤](07-Pitfalls.md) | 新手最常踩的坑與診斷代碼 |
+| [8. 多台裝置](08-Multiple-Devices.md) | `connect … as 名稱`、`plc.hr[0]`、共用一條 RTU 匯流排 |
 
 ## 三個一定要記得的觀念
 

@@ -122,9 +122,26 @@ loop {
 
 > 迴圈裡一定要有會「花時間」的動作（`delay`、`wait` 或讀寫位址），不然會出現錯誤 MS2002，避免把 CPU 跑滿。
 
+## 跳過這一輪：`continue`
+
+`continue` 結束這一次迭代，直接進入下一次（`repeat` 換下一個索引，`while` 重新判斷條件）。條件不符就跳過，不必把後面整段包進 `if`：
+
+```mbs
+connect tcp "192.168.1.10:502"
+
+repeat 8 as ch {
+    if hr[200 + ch] == 0 {
+        continue                    // 這個通道沒有啟用，換下一個
+    }
+    log "通道 {ch} = {ir[ch]}"
+}
+```
+
+`break` 和 `continue` 都只作用在**最內層**的迴圈，也可以寫在 `if`、`try`、`catch` 裡面。
+
 ## 切換 slave：`unit`
 
-同一條 RTU 匯流排上有多台裝置時，用 `unit` 切換之後請求的 slave id：
+同一條 RTU 匯流排上有多台裝置時，用 `unit` 切換之後請求的 slave id（要同時操作不同的裝置，替每台取名字比較清楚，見 [8. 多台裝置](08-Multiple-Devices.md)）：
 
 ```mbs
 connect rtu "COM3" baud 9600 parity N stopbits 1 unit 1

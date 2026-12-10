@@ -32,8 +32,8 @@ modscript fmt   <script.mbs>... [--write | --check]
 | `--json` | （check）診斷以 JSON 輸出到 stdout，stderr 不輸出 |
 | `run` | 先檢查，有 Error 就不執行（結束代碼 3） |
 | `--trace` | 印出每一行與 TX/RX 封包 |
-| `--sim` | 使用記憶體內的模擬裝置，**不連線到真實設備**；所有位址初始為 0 / OFF，寫入會保留 |
-| `--set` | （搭配 `--sim`）設定初始值，可重複：`--set hr[10]=1234`、`--set hr[11]=-2`、`--set hr[12]=0x00FF`、`--set di[5]=ON`、`--set coil[0]=1` |
+| `--sim` | 使用記憶體內的模擬裝置，**不連線到真實設備**；所有位址初始為 0 / OFF，寫入會保留。每個（端點, unit）各有一份記憶體 |
+| `--set` | （搭配 `--sim`）設定初始值，可重複：`--set hr[10]=1234`、`--set hr[11]=-2`、`--set hr[12]=0x00FF`、`--set di[5]=ON`、`--set coil[0]=1`；多台裝置加上名稱：`--set plc.hr[0]=5`（沒有名稱是預設裝置） |
 | `--log` | （run）把 log、開始 / 結束、被攔截的錯誤、失敗原因寫進執行檔目錄下 `logs\` 的檔案（每次執行一個檔，10 MB 或跨日換新檔，保留 30 天）；stderr 會顯示檔案路徑 |
 | `--log=路徑` | 指定 log 位置：以 `.log` 結尾為檔案（附加在後面），否則為資料夾。必須用 `=` 連接 |
 | `--log-trace` | log 檔另外寫 TX/RX、wait 輪詢與 retry（隱含 `--log`） |
@@ -41,7 +41,7 @@ modscript fmt   <script.mbs>... [--write | --check]
 | `--write` | （fmt）直接改寫檔案，只有內容有變的才寫 |
 | `--check` | （fmt）只檢查；有檔案需要格式化時結束代碼 1，並在 stderr 列出檔名 |
 
-`--set` 的位址是 **0-based 協定位址**（不受 script 裡的 `option addressing` 影響），每次設定一個 16 位元暫存器或一個 bit。f32 這類多暫存器的值要自己拆成兩個暫存器。
+`--set` 的位址是 **0-based 協定位址**（不受 script 裡的 `option addressing` 影響），每次設定一個 16 位元暫存器或一個 bit。f32 這類多暫存器的值要自己拆成兩個暫存器。初始值在那台裝置第一次 `connect` 時放進去；script 沒有連到的裝置，結束時會在 stderr 提醒「--set 沒有套用」。
 
 ## 結束代碼
 
@@ -99,6 +99,7 @@ test.mbs(2,1): error MS3002: 門沒關
 - TX / RX 是完整 ADU：TCP 含 7 位元組 MBAP（transaction id、protocol、length、unit），RTU 含 unit 與 CRC。RX 的功能碼最高位元為 1（例如 `83 02`）表示 exception response。
 - `WAIT #n 值`：`wait` 第 n 次輪詢，值為比較式左邊（或整個條件）的值。
 - 模擬裝置（`--sim`）的封包一律是 TCP 格式。
+- 有名稱的裝置（`connect … as plc`）在 TX / RX 後面加上 `[plc]`：`TX [plc] 00 01 …`。預設裝置不加。
 
 ## 格式規則（fmt）
 

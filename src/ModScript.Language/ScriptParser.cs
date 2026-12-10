@@ -98,6 +98,12 @@ internal sealed class DiagnosticErrorListener : IAntlrErrorListener<IToken>, IAn
     {
         if (offendingSymbol.Type == TokenConstants.EOF && SuppressEofErrors) return;
 
+        // 行首的 ID 可能是裝置前綴（plc.hr[0] = 1，D-049），parser 會在下一個 token 才發現不是 '.'；
+        // 這時把錯誤指回行首的 ID，訊息和以前一樣是「未知的陳述句」
+        if (offendingSymbol.Type != ModScriptLexer.ID && offendingSymbol.Text != "."
+            && PreviousToken(recognizer, offendingSymbol) is { Type: ModScriptLexer.ID } prevId && IsFirstOnLine(recognizer, prevId))
+            offendingSymbol = prevId;
+
         string message;
         if (offendingSymbol.Type == TokenConstants.EOF)
             message = "檔案意外結束";
@@ -109,6 +115,18 @@ internal sealed class DiagnosticErrorListener : IAntlrErrorListener<IToken>, IAn
             message = $"語法錯誤：{Translate(msg)}";
 
         _diags.Add(new Diagnostic(Severity.Error, DiagnosticCodes.SyntaxError, message, AstBuilder.SpanOf(offendingSymbol)));
+    }
+
+    private static IToken? PreviousToken(IRecognizer recognizer, IToken tok)
+    {
+        if (recognizer is not Parser p || tok.TokenIndex < 0) return null;
+        var stream = (ITokenStream)p.InputStream;
+        for (int i = tok.TokenIndex - 1; i >= 0; i--)
+        {
+            var prev = stream.Get(i);
+            if (prev.Channel == TokenConstants.DefaultChannel) return prev;
+        }
+        return null;
     }
 
     private static bool IsFirstOnLine(IRecognizer recognizer, IToken tok)

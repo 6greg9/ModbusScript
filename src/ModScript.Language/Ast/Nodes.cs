@@ -97,7 +97,9 @@ public abstract record Stmt(SourceSpan Span) : Node(Span);
 /// <summary>connect 的選項值：字面值或名稱（例如 parity N）。</summary>
 public sealed record ConnectOption(string Key, Expr? Literal, string? Name, SourceSpan KeySpan, SourceSpan Span) : Node(Span);
 
-public sealed record ConnectStmt(TransportKind Transport, StringLiteral Target, IReadOnlyList<ConnectOption> Options, SourceSpan Span) : Stmt(Span);
+/// <summary>connect。Device 為 as 後面的裝置名稱；沒有 as 時為 null（預設裝置，D-049）。</summary>
+public sealed record ConnectStmt(TransportKind Transport, StringLiteral Target, IReadOnlyList<ConnectOption> Options, SourceSpan Span,
+    string? Device = null, SourceSpan? DeviceSpan = null) : Stmt(Span);
 
 public sealed record UnitStmt(Expr Value, SourceSpan Span) : Stmt(Span);
 
@@ -131,6 +133,9 @@ public sealed record LoopStmt(Block Body, SourceSpan Span) : Stmt(Span);
 
 public sealed record BreakStmt(SourceSpan Span) : Stmt(Span);
 
+/// <summary>結束這一次迭代，進入最內層迴圈的下一次迭代（D-050）。</summary>
+public sealed record ContinueStmt(SourceSpan Span) : Stmt(Span);
+
 /// <summary>catch 後面列出的一個類別。名稱未知時 Kind 為 null（Analyzer 回報 MS1115）。</summary>
 public sealed record CatchKindRef(string Name, ErrorKind? Kind, SourceSpan Span) : Node(Span);
 
@@ -148,7 +153,10 @@ public sealed record RetryStmt(SourceSpan Span) : Stmt(Span);
 
 public abstract record Expr(SourceSpan Span) : Node(Span);
 
-/// <summary>位址參照。出現在運算式中即為讀取；作為 WriteStmt.Target 時為寫入。</summary>
+/// <summary>
+/// 位址參照。出現在運算式中即為讀取；作為 WriteStmt.Target 時為寫入。
+/// Device 為裝置前綴（plc.hr[0]）；沒有前綴時為 null（預設裝置，D-049）。
+/// </summary>
 public sealed record RegRef(
     AddressSpace Space,
     Expr Index,
@@ -156,8 +164,13 @@ public sealed record RegRef(
     int? Bit,
     SourceSpan? BitSpan,
     DataType? Type,
-    SourceSpan Span) : Expr(Span)
+    SourceSpan Span,
+    string? Device = null,
+    SourceSpan? DeviceSpan = null) : Expr(Span)
 {
+    /// <summary>訊息用的寫法，例如 hr[...]、plc.hr[...]。</summary>
+    public string Display => Device is null ? $"{Space.Keyword()}[...]" : $"{Device}.{Space.Keyword()}[...]";
+
     public DataType EffectiveType => Type ?? DataType.U16;
     public bool IsRange => RangeEnd is not null;
 }

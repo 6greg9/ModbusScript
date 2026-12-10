@@ -181,6 +181,56 @@ repeat 3 as n {
 }
 ```
 
+## 同時操作多台裝置（`as`）
+
+每台裝置取一個名稱，位址加上前綴。同一個 COM 埠的裝置共用一條連線（設定要一致，只有 `unit` 不同）。
+
+```mbs
+connect tcp "192.168.1.10:502" timeout 2s as plc
+connect rtu "COM3" baud 19200 unit 3 as meter
+connect rtu "COM3" baud 19200 unit 5 as inverter
+
+inverter.hr[0] = 1500                           // 設定頻率
+inverter.coil[0] = ON                           // 啟動
+wait inverter.di[0] == ON timeout 5s else fail "變頻器沒有啟動"
+plc.hr[100..101]:f32 = meter.ir[0..1]:f32        // 把電表功率轉給 PLC
+finally {
+    inverter.coil[0] = OFF
+}
+```
+
+## 多台裝置各自重連
+
+共用一條匯流排的裝置會一起斷線（MS3103 之後都是 MS3104），每台要用自己的 `connect … as 名稱` 重新連線。`error_device` 是出錯的裝置。
+
+```mbs
+try {
+    connect rtu "COM3" baud 19200 unit 3 timeout 500ms as meter
+    connect rtu "COM3" baud 19200 unit 5 timeout 500ms as inverter
+    loop {
+        log "{meter.ir[0]} {inverter.ir[0]}"
+        delay 1s
+    }
+} catch comm {
+    log "通訊失敗（{error_device}）：{error_code} {error_message}"
+    delay 5s
+    retry
+}
+```
+
+## 掃描時跳過未啟用的通道（`continue`）
+
+```mbs
+connect tcp "192.168.1.10:502"
+
+repeat 16 as ch {
+    if hr[300 + ch].0 == OFF {
+        continue                                // 未啟用
+    }
+    expect ir[ch] < 1000 else fail "通道 {ch} 超過上限"
+}
+```
+
 ## 讀取型號字串並比對（ASCII）
 
 每個暫存器放 2 個字元。讀出來亂掉（例如 `BAC21`）時改 `option ascii_order = BA`；出現一串 `\xNN` 表示不是 ASCII（可能是 Big5 中文）。

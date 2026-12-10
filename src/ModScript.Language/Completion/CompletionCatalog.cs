@@ -3,7 +3,7 @@ using ModScript.Language.Ast;
 namespace ModScript.Language.Completion;
 
 /// <summary>候選的種類（GUI 以標籤區分）。</summary>
-public enum CompletionKind { Keyword, Variable, AddressSpace, Type, ErrorKind, Option, Constant }
+public enum CompletionKind { Keyword, Variable, AddressSpace, Type, ErrorKind, Option, Constant, Device }
 
 /// <summary>一個候選：插入的文字、種類與說明。</summary>
 public sealed record CompletionItem(string Text, CompletionKind Kind, string Description);
@@ -16,10 +16,10 @@ public static class CompletionCatalog
 {
     public static readonly IReadOnlyDictionary<string, string> Keywords = new Dictionary<string, string>
     {
-        ["connect"] = "連線：connect tcp \"host:port\" 或 connect rtu \"COM3\"；新的 connect 會關掉前一條",
+        ["connect"] = "連線：connect tcp \"host:port\" 或 connect rtu \"COM3\"；加上 as 名稱可以同時連多台裝置",
         ["tcp"] = "Modbus TCP：\"host\" 或 \"host:port\"（預設 port 502）",
         ["rtu"] = "Modbus RTU（序列埠）：\"COM3\"；預設 9600、N、1",
-        ["unit"] = "slave id（1–247）。陳述句 unit n 只切換之後請求的 id，不重新連線",
+        ["unit"] = "slave id（1–247）。陳述句 unit n 只切換預設裝置之後請求的 id，不重新連線",
         ["timeout"] = "時間上限，例如 timeout 5s",
         ["option"] = "設定：byteorder、addressing、write_mode、wait_every，從這一行起生效",
         ["let"] = "宣告變數；外層已有同名變數時是重新指定",
@@ -32,10 +32,11 @@ public static class CompletionCatalog
         ["log"] = "輸出訊息；只接受字串，值用插值 \"{hr[0]}\"",
         ["if"] = "條件分支：if cond { } else if cond { } else { }",
         ["repeat"] = "重複 n 次：repeat n [as i] { }，i 從 0 開始",
-        ["as"] = "repeat 的索引變數名稱（從 0 開始）",
+        ["as"] = "repeat 的索引變數名稱（從 0 開始），或 connect 的裝置名稱",
         ["while"] = "條件迴圈：while cond [timeout T] { }",
         ["loop"] = "無窮迴圈；用 break、fail 或停止結束",
         ["break"] = "跳出最內層迴圈",
+        ["continue"] = "結束這一次迭代，進入最內層迴圈的下一次（while 會重新判斷條件）",
         ["try"] = "攔截區塊內的執行期錯誤：try { } catch 類別 { }",
         ["catch"] = "處理 try 內的錯誤；可列類別（comm、check…），不寫類別就攔截全部（必須放最後）",
         ["retry"] = "回到所屬 try 的開頭重新執行（只能在 catch 內）",
@@ -132,7 +133,14 @@ public static class CompletionCatalog
         ["error_code"] = "錯誤代碼（字串），如 \"MS3103\"",
         ["error_message"] = "錯誤訊息（字串）",
         ["error_line"] = "發生錯誤的行號（整數）",
+        ["error_device"] = "發生錯誤的裝置名稱（字串）；預設裝置或與裝置無關的錯誤是 \"\"",
     };
+
+    /// <summary>connect 後面的 as。</summary>
+    public const string ConnectAs = "裝置名稱：connect … as plc，之後用 plc.hr[0] 存取（同時連多台裝置）";
+
+    /// <summary>裝置名稱候選的說明。</summary>
+    public const string DeviceDescription = "裝置（connect … as），後面接 .coil / .di / .hr / .ir";
 
     internal static CompletionItem Keyword(string text, CompletionKind kind = CompletionKind.Keyword) =>
         new(text, kind, Keywords[text]);

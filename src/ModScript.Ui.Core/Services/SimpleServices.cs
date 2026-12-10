@@ -21,21 +21,22 @@ public sealed class ScriptFileService : IScriptFileService
         File.WriteAllTextAsync(path, text, Utf8NoBom, ct);
 }
 
-/// <summary>Device → NModbus；Simulated → 每次執行一個新的 FakeTransport（同一次執行內重新 connect 仍是同一個裝置）。</summary>
+/// <summary>
+/// Device → NModbus；Simulated → 每次執行一組新的模擬裝置（記憶體依端點與 unit 分開，
+/// 同一次執行內重新 connect 仍是同一台裝置，D-049）。
+/// </summary>
 public sealed class TransportProvider : ITransportProvider
 {
-    private readonly Func<FakeTransport> _createSimulated;
+    private readonly Func<SimulatedNetwork> _createSimulated;
 
-    public TransportProvider(Func<FakeTransport>? createSimulated = null) =>
-        _createSimulated = createSimulated ?? (() => new FakeTransport { Latency = TimeSpan.FromMilliseconds(2) });
+    public TransportProvider(Func<SimulatedNetwork>? createSimulated = null) =>
+        _createSimulated = createSimulated ?? (() => new SimulatedNetwork { Latency = TimeSpan.FromMilliseconds(2) });
 
-    public FakeTransport? SimulatedDevice { get; private set; }
+    public SimulatedNetwork? Simulation { get; private set; }
 
     public ITransportFactory Get(TransportMode mode)
     {
         if (mode == TransportMode.Device) return new NModbusTransportFactory();
-        var device = _createSimulated();
-        SimulatedDevice = device;
-        return new DelegateTransportFactory(_ => device);
+        return Simulation = _createSimulated();
     }
 }

@@ -74,6 +74,12 @@ expect dt < 2s else fail "回應太慢：{dt}"
 - 暫停（斷點、單步）的時間也算進去，所以單步執行時量到的時間沒有意義。
 - 沒有日期或「現在幾點」；log 檔與輸出面板每一行本來就有時間。
 
+完整的案例見 [examples/leak_test.mbs](../../examples/leak_test.mbs)：保壓（洩漏）測試。用 `elapsed` 量加壓花了多久、用 `wait … for` 等壓力穩定 2 秒，再用 `elapsed` 控制 5 秒的保壓量測，最後把時間換成毫秒數（`fill / 1ms`）寫回 PLC。
+
+```powershell
+modscript run examples/leak_test.mbs --sim --trace --set ir[0]=5000
+```
+
 ## 檢查結果：`expect` 與 `fail`
 
 `expect` 只檢查一次，不成立就讓 script 失敗；`fail` 是直接失敗：

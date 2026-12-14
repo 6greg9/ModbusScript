@@ -37,6 +37,7 @@ dotnet run --project src/ModScript.Cli -- run examples/reconnect_monitor.mbs --l
 dotnet run --project src/ModScript.Cli -- run examples/multi_device.mbs --sim --trace --set meter.ir[0]=0x4348   # 多台裝置（connect … as）、共用 RS-485 匯流排、continue
 dotnet run --project src/ModScript.Cli -- run examples/subroutines.mbs --sim --trace   # 副程式：同一套流程對多台裝置各做一次、return 帶回量測值
 dotnet run --project src/ModScript.Cli -- run examples/production_test.mbs --sim --set tc2.ir[0]=0x7FFF   # 副程式案例：三台溫控器的出廠測試（拿掉 --set 就全部通過）
+dotnet run --project src/ModScript.Cli -- run examples/leak_test.mbs --sim --trace --set ir[0]=5000   # 保壓測試：elapsed 量時間、wait … for 等壓力穩定
 ```
 
 ```

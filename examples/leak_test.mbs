@@ -1,0 +1,51 @@
+// elapsed 與 wait … for 的案例：保壓（洩漏）測試
+// 加壓 → 等壓力穩定 → 保壓一段時間量壓降 → 排氣；量到的時間與結果寫回 PLC。
+// 試跑：modscript run examples/leak_test.mbs --sim --trace --set ir[0]=5000
+//   模擬裝置的壓力不會變化，所以一定通過；拿掉 --set 會在加壓階段逾時。
+// 位址（壓力單位 0.1 kPa）：ir[0] 壓力、coil[0] 進氣閥、coil[1] 排氣閥
+//   結果：hr[100] 加壓時間（ms）、hr[101] 壓降、hr[102] 每分鐘壓降、coil[10] 通過
+connect tcp "127.0.0.1:502" timeout 1s
+
+coil[10] = OFF
+coil[1] = OFF                           // 關排氣閥
+coil[0] = ON                            // 開進氣閥，開始加壓
+
+// 1. 加壓：量到達 490.0 kPa 花了多久
+let t0 = elapsed
+wait ir[0] >= 4900 every 100ms timeout 30s else fail "加壓逾時：30 秒內沒有到 490.0 kPa"
+let fill = elapsed - t0
+coil[0] = OFF
+log "加壓完成，花了 {fill}"
+
+// 2. 穩壓：關閥後壓力會波動，要連續 2 秒都在 490.0–510.0 kPa 之間才開始量
+wait ir[0] >= 4900 and ir[0] <= 5100 for 2s every 200ms timeout 20s else fail "壓力沒有穩定"
+
+// 3. 保壓：每秒讀一次，用 elapsed 判斷 5 秒到了沒有（delay 加上讀取的時間不會累積誤差）
+let p_start = ir[0]
+let p_min = p_start
+let t1 = elapsed
+while elapsed - t1 < 5s {
+    let p = ir[0]
+    if p < p_min {
+        let p_min = p
+    }
+    delay 1s
+}
+let p_end = ir[0]
+let hold = elapsed - t1
+let drop = p_start - p_end
+let rate = drop * 60000 / (hold / 1ms)  // 換算成每分鐘的壓降
+log "保壓 {hold}：{p_start} → {p_end}（最低 {p_min}），壓降 {drop}，每分鐘 {rate}"
+
+// 4. 結果寫回 PLC；時間要先換成數字（fill / 1ms）才能寫入
+hr[100] = fill / 1ms
+hr[101]:i16 = drop                      // 壓力上升時是負值
+hr[102]:i16 = rate
+expect drop <= 10 else fail "洩漏：壓降 {drop}（上限 1.0 kPa）"
+coil[10] = ON
+log "通過"
+
+finally {
+    coil[0] = OFF                       // 不論結果都關進氣、開排氣
+    coil[1] = ON
+}

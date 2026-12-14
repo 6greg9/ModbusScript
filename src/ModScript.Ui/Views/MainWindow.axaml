@@ -213,7 +213,7 @@
                     <Border DockPanel.Dock="Top" Classes="panelHeader">
                         <DockPanel>
                             <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource MutedText}"
-                                       Text="F5 執行 · F10 單步 · F9 斷點 · Shift+F5 停止" />
+                                       Text="F5 執行 · F10 單步 · F11 進入 · Shift+F11 跳出 · F9 斷點 · Shift+F5 停止" />
                             <TextBlock Classes="panelTitle" Text="{Binding DocumentName}" />
                         </DockPanel>
                     </Border>

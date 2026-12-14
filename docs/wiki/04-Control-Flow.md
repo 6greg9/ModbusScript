@@ -42,6 +42,38 @@ wait ir[0]:f32 >= 49.5 and ir[0]:f32 <= 50.5 every 200ms timeout 30s else fail "
 log "頻率穩定"
 ```
 
+上面這個 `wait` 只要**有一次**讀到 49.5–50.5 就會過。要「**持續**在範圍內 5 秒」才算穩定，加上 `for`：
+
+```mbs
+connect tcp "192.168.1.10:502"
+
+wait ir[0]:f32 >= 49.5 and ir[0]:f32 <= 50.5 for 5s every 200ms timeout 30s else fail "頻率沒有穩定在 50 Hz"
+log "頻率穩定"
+```
+
+- 第一次讀到成立就開始計時，之後只要有一次不成立就重新計時。
+- `timeout` 是從 `wait` 開始算的總時間，要比 `for` 長（不然是錯誤 MS1126）。
+- 子句的順序固定是 `for`、`every`、`timeout`、`else`。
+
+## 量測時間：`elapsed`
+
+`elapsed` 是從 script 開始到現在經過的時間。記下開始的時間，之後相減就知道花了多久：
+
+```mbs
+connect tcp "192.168.1.10:502"
+
+coil[0] = ON
+let t0 = elapsed
+wait di[0] == ON timeout 5s else fail "沒有回應"
+let dt = elapsed - t0
+log "回應時間 {dt}"
+expect dt < 2s else fail "回應太慢：{dt}"
+```
+
+- 時間不能直接寫進暫存器，要先除以單位換成數字：`hr[200] = dt / 1ms`（毫秒數）、`dt / 1s`（秒數，捨去小數）。
+- 暫停（斷點、單步）的時間也算進去，所以單步執行時量到的時間沒有意義。
+- 沒有日期或「現在幾點」；log 檔與輸出面板每一行本來就有時間。
+
 ## 檢查結果：`expect` 與 `fail`
 
 `expect` 只檢查一次，不成立就讓 script 失敗；`fail` 是直接失敗：

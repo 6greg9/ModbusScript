@@ -175,7 +175,7 @@ internal sealed class LineStateRenderer(EditorViewModel vm, Func<EditorPalette> 
             if (t.RetryCountOf(line) is { } r) badge = $"重試 {r} 次";
             if (t.StatusOf(line) == LineStatus.Waiting && t.WaitOf(line) is { } w)
             {
-                badge = $"等待中 #{w.PollCount}，最後值 {w.LastValue}";
+                badge = $"等待中 #{w.PollCount}，最後值 {w.LastValue}" + (w.Held is { } held ? $"，{held}" : "");
                 fill = palette().WaitBadgeFill;
                 fg = palette().WaitBadgeText;
             }

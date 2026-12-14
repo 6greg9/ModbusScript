@@ -23,7 +23,8 @@ public static class CompletionCatalog
         ["timeout"] = "時間上限，例如 timeout 5s",
         ["option"] = "設定：byteorder、addressing、write_mode、wait_every，從這一行起生效",
         ["let"] = "宣告變數；外層已有同名變數時是重新指定",
-        ["wait"] = "輪詢直到條件成立：wait cond [every T] [timeout T] [else fail \"msg\"]；沒寫 timeout 會一直等",
+        ["wait"] = "輪詢直到條件成立：wait cond [for T] [every T] [timeout T] [else fail \"msg\"]；沒寫 timeout 會一直等",
+        ["for"] = "wait 的條件要連續成立這麼久才算過，例如 wait ir[0] > 500 for 10s timeout 2m",
         ["every"] = "wait 的輪詢週期（預設 100ms，或 option wait_every）",
         ["else"] = "if 的其他分支；或 wait / expect 失敗時：else fail \"訊息\"",
         ["fail"] = "立即失敗（MS3001，fail 類別），可附訊息",
@@ -61,6 +62,7 @@ public static class CompletionCatalog
         ["OFF"] = "布林假（等同 false）",
         ["true"] = "布林真（等同 ON）",
         ["false"] = "布林假（等同 OFF）",
+        ["elapsed"] = "從 script 開始經過的時間（整數毫秒）；let t0 = elapsed … elapsed - t0，dt / 1ms 換成毫秒數",
     };
 
     public static readonly IReadOnlyDictionary<ErrorKind, string> ErrorKinds = new Dictionary<ErrorKind, string>

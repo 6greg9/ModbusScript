@@ -39,7 +39,7 @@ finally {
 | 名稱 | `[a-zA-Z_][a-zA-Z_0-9]*`，區分大小寫；不能用關鍵字 |
 
 **保留字**（不能當變數名）：
-`connect tcp rtu unit timeout option let wait every else fail delay expect log if repeat as while loop break continue try catch retry finally not and or coil di hr ir u16 i16 u32 i32 f32 f64 ascii ON OFF true false`
+`connect tcp rtu unit timeout option let wait for every else fail delay expect log if repeat as while loop break continue try catch retry finally sub return not and or coil di hr ir u16 i16 u32 i32 f32 f64 ascii ON OFF true false elapsed`
 
 > `baud`、`parity`、`stopbits`、option 的 key、`catch` 的類別名稱（`comm`、`check` 等）不是保留字。
 
@@ -186,7 +186,7 @@ PLC 手冊常寫 `40001`、`30001`、`10001`、`00001`。對應方式：
 - `==` / `!=`：Bool 和 Int 可以互比（`coil[0] == 1`、`hr[0].3 == ON` 都可以）；陣列逐元素比較；字串和字串比較內容（`error_code == "MS3103"`）。
 - `<` 等大小比較：只能比數值與數值、時間與時間。
 - 條件（`if`、`wait`、`while`、`expect`、`and`、`or`、`not`）只接受 Bool 或 Int（非 0 為真），Float 會失敗。
-- Duration：可以加減 Duration、乘除數值（`500ms * 2`）、和 Duration 比較。
+- Duration：可以加減 Duration、乘除數值（`500ms * 2`）、和 Duration 比較。Duration ÷ Duration 得到 **Int**（捨去小數）：`dt / 1ms` 是毫秒數、`dt / 1s` 是秒數；時間不能直接寫進暫存器，要先這樣換成數字。
 - Bool 不能做算術（`ON + 1` 失敗）。
 
 ### 字串插值
@@ -205,7 +205,7 @@ PLC 手冊常寫 `40001`、`30001`、`10001`、`00001`。對應方式：
 | `option key = value` | 見第 6 節，立即生效 |
 | `位址 = expr` | 寫入 |
 | `let name = expr` | 宣告變數；外層已有同名變數時是**重新指定** |
-| `wait cond [every T] [timeout T] [else fail "msg"]` | 輪詢直到條件成立；預設每 100ms；**沒寫 timeout 會一直等** |
+| `wait cond [for T] [every T] [timeout T] [else fail "msg"]` | 輪詢直到條件成立；預設每 100ms；**沒寫 timeout 會一直等**。有 `for` 時條件要**連續**成立 T 才算過，見第 5 節「時間」 |
 | `delay T` | 等待；T 必須是時間 |
 | `expect cond [else fail "msg"]` | 不成立 → script 失敗 |
 | `fail ["msg"]` | 立即失敗 |
@@ -311,6 +311,38 @@ if twice(hr[0]) > 10 {
     log "大"
 }
 ```
+
+### 時間：`elapsed` 與 `wait … for`
+
+`elapsed` 是從 script 開始到現在經過的時間（Duration，取到整數毫秒）。用它量測一段動作花了多久：
+
+```mbs
+connect tcp "127.0.0.1"
+coil[0] = ON
+let t0 = elapsed
+wait coil[0] == ON timeout 5s else fail "沒有回應"
+let dt = elapsed - t0
+hr[200] = dt / 1ms                      // 回應時間（毫秒）寫給 PLC
+expect dt < 2s else fail "回應太慢：{dt}"
+```
+
+- `elapsed` 是保留字，不能拿來當變數名稱；它不是變數，副程式裡也能用。
+- 暫停（斷點、單步）的時間也算進去，所以單步執行時量到的時間沒有意義。
+- 每次用到都重新取時間；同一個值要用兩次就先 `let`。
+- 沒有牆上時間、日期或時間戳記；log 檔與 GUI 輸出每一行本來就有時間。
+
+`wait 條件 for T`：條件要**連續**成立 T 才算過（壓力穩定、訊號去彈跳）。第一次看到成立開始計時，之後任何一次輪詢不成立就重新計時：
+
+```mbs
+connect tcp "127.0.0.1"
+hr[10] = 600
+wait hr[10] > 500 for 300ms every 100ms timeout 2s else fail "壓力沒有穩定"
+```
+
+- 只在輪詢的時間點觀察，兩次輪詢之間短暫不成立看不到；要更細就縮短 `every`。
+- `timeout` 是從 `wait` 開始算的總時間。`for` 比 `timeout` 長是 MS1126；持續成立沒滿就逾時是 MS3003，訊息會附上最長連續成立了多久。
+- 子句順序固定：`for`、`every`、`timeout`、`else`。
+- trace 的 `WAIT` 行與 GUI 的等待資訊會顯示「已成立 200ms / 300ms」。
 
 ### 變數範圍
 
@@ -486,6 +518,6 @@ finally {
 
 ## 10. 不支援的功能
 
-在運算式中呼叫副程式（先 `let`）、遞迴、import / 多個檔案、goto / 標籤（用 `retry` 或外層 `loop`）、自動重試或自動重連（用 `try` / `catch` + `retry` 自己寫）、平行存取多台裝置（陳述句一律依序執行）、`continue` / `break` 的標籤、格式字串、字串運算（串接、長度、子字串、取單一字元、與數字互轉、大小比較）、陣列索引 / 長度、FC22 mask write、Modbus slave 模式。需要這些時請告訴使用者目前做不到，並提出替代寫法（例如用 `repeat` 展開、用多個 `let`；要組合文字就用插值 `"{a}{b}"`）。
+在運算式中呼叫副程式（先 `let`）、遞迴、import / 多個檔案、goto / 標籤（用 `retry` 或外層 `loop`）、自動重試或自動重連（用 `try` / `catch` + `retry` 自己寫）、平行存取多台裝置（陳述句一律依序執行）、`continue` / `break` 的標籤、格式字串、字串運算（串接、長度、子字串、取單一字元、與數字互轉、大小比較）、陣列索引 / 長度、時間戳記 / 日期 / 牆上時間（只有 `elapsed`）、Timer 物件（用 `let t0 = elapsed` 自己算）、FC22 mask write、Modbus slave 模式。需要這些時請告訴使用者目前做不到，並提出替代寫法（例如用 `repeat` 展開、用多個 `let`；要組合文字就用插值 `"{a}{b}"`）。
 
 > 字串**可以**存進變數（`let name = "Pump-1"`、`let model = hr[0..4]:ascii`），也能重新指定與比對；不支援的是上面列的字串運算。

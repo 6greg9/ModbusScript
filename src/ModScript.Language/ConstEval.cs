@@ -93,6 +93,7 @@ public static class ConstEval
             return op switch
             {
                 BinaryOp.Add => s + t, BinaryOp.Sub => s - t,
+                BinaryOp.Div => s.Ticks / t.Ticks,   // 捨去小數（D-052）
                 BinaryOp.Eq => s == t, BinaryOp.Ne => s != t,
                 BinaryOp.Lt => s < t, BinaryOp.Le => s <= t,
                 BinaryOp.Gt => s > t, BinaryOp.Ge => s >= t,

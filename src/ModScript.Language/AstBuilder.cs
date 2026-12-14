@@ -131,19 +131,20 @@ internal sealed class AstBuilder
     {
         var exprs = c.expr();
         Expr cond = BuildExpr(exprs[0]);
-        Expr? every = null, timeout = null;
-        // 依關鍵字位置判斷 every / timeout 對應的 expr
+        Expr? holdFor = null, every = null, timeout = null;
+        // 依關鍵字位置判斷 for / every / timeout 對應的 expr
         int idx = 1;
         for (int i = 0; i < c.ChildCount; i++)
         {
             if (c.GetChild(i) is ITerminalNode t)
             {
-                if (t.GetText() == "every") every = BuildExpr(exprs[idx++]);
+                if (t.GetText() == "for") holdFor = BuildExpr(exprs[idx++]);
+                else if (t.GetText() == "every") every = BuildExpr(exprs[idx++]);
                 else if (t.GetText() == "timeout") timeout = BuildExpr(exprs[idx++]);
             }
         }
         var fail = c.failStmt() is { } f ? BuildFail(f) : null;
-        return new WaitStmt(cond, every, timeout, fail, SpanOf(c));
+        return new WaitStmt(cond, holdFor, every, timeout, fail, SpanOf(c));
     }
 
     private FailStmt BuildFail(P.FailStmtContext c) =>
@@ -186,6 +187,7 @@ internal sealed class AstBuilder
             case P.LitContext l: return BuildLiteral(l.literal());
             case P.VarContext v: return new VarExpr(v.ID().GetText(), span);
             case P.CallEContext c: return BuildCall(c.call());
+            case P.ElapsedContext: return new ElapsedExpr(span);
             case P.UnaryContext u:
                 return new UnaryExpr(u.op.Text == "-" ? UnaryOp.Negate : UnaryOp.BitNot, BuildExpr(u.expr()), span);
             case P.NotContext n: return new UnaryExpr(UnaryOp.Not, BuildExpr(n.expr()), span);

@@ -7,7 +7,8 @@ namespace ModScript.Ui.Core.Models;
 /// <summary>編輯器上每一行的執行狀態（SPEC M6：執行中、等待、完成、失敗）。</summary>
 public enum LineStatus { None, Running, Waiting, Done, Failed, Stopped }
 
-public readonly record struct WaitInfo(int PollCount, string LastValue);
+/// <param name="Held">`wait … for` 的進度（「已成立 6.1s / 10s」）；沒有 for 為 null（D-052）。</param>
+public readonly record struct WaitInfo(int PollCount, string LastValue, string? Held = null);
 
 /// <summary>
 /// 把執行事件彙整成「每一行目前的狀態」。只在單一執行緒（UI）使用。
@@ -126,7 +127,7 @@ public sealed class LineStateTracker
             }
             case LineWaiting w:
                 _status[w.Span.StartLine] = LineStatus.Waiting;
-                _waits[w.Span.StartLine] = new WaitInfo(w.PollCount, w.LastValue);
+                _waits[w.Span.StartLine] = new WaitInfo(w.PollCount, w.LastValue, ValueFormatter.HeldText(w));
                 break;
             case LineExited x:
                 _status[x.Span.StartLine] = x.Result switch

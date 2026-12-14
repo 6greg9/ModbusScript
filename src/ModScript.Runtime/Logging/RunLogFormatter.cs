@@ -43,7 +43,8 @@ public sealed class RunLogFormatter(string scriptName, bool simulated, bool trac
                 return [Line(rx.Time, "TRACE", rx.Span.StartLine,
                     $"RX {DeviceTag(rx.Device)}{ModbusFrames.ToHex(rx.Bytes)}  ({Math.Round(rx.Elapsed.TotalMilliseconds).ToString(CultureInfo.InvariantCulture)} ms)")];
             case LineWaiting w when trace:
-                return [Line(w.Time, "TRACE", w.Span.StartLine, $"WAIT #{w.PollCount} {w.LastValue}")];
+                return [Line(w.Time, "TRACE", w.Span.StartLine,
+                    $"WAIT #{w.PollCount} {w.LastValue}" + (ValueFormatter.HeldText(w) is { } held ? $"（{held}）" : ""))];
             case TryRetried r when trace:
                 return [Line(r.Time, "TRACE", r.TrySpan.StartLine, $"RETRY #{r.Attempt}")];
         }

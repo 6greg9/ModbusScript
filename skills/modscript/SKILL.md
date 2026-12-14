@@ -78,7 +78,8 @@ hr[a..b]                     範圍 → 陣列        hr[n].k   bit 0–15（k �
 hr[n]:u16|i16|u32|i32|f32|f64                    型別（hr、ir）
 
 let x = expr                 宣告 / 重新指定（區塊範圍）
-wait cond [every T] [timeout T] [else fail "msg"]
+wait cond [for T] [every T] [timeout T] [else fail "msg"]     for：連續成立 T 才算過
+elapsed                      從 script 開始的時間（Duration）；dt / 1ms 換成毫秒數（Int）
 delay T                      expect cond [else fail "msg"]      fail "msg"
 log "text {expr}"            只接受字串字面值；值用插值
 if c { } else if c { } else { }     repeat n [as i] { }
@@ -100,6 +101,8 @@ finally { }                  最後、只能一個；不可用 loop/while/無 ti
 | `log hr[0]`、`log "x=" + x` | `log "x = {hr[0]}"`（沒有字串串接） |
 | `hr[0] = 2.0`、寫入 u16 的 70000 | 整數暫存器寫整數；超出範圍會失敗，不會截斷 |
 | `x / 2` 期待 0.5 | Int / Int 是整數除法；寫 `x / 2.0` |
+| `hr[0] = dt`（dt 是時間） | 時間不能直接寫入；`hr[0] = dt / 1ms` 換成毫秒數 |
+| 用迴圈 + 計數判斷「持續成立 10 秒」 | `wait cond for 10s timeout 1m` |
 | `ir[0] = 1`、`di[0] = ON` | `ir`、`di` 唯讀；寫入用 `hr`、`coil` |
 | `let unit = 1`、`let timeout = 5s` | 關鍵字不能當變數名 |
 | 在 `if`/迴圈內 `let` 新變數，區塊外使用 | 先在外層 `let`，區塊內再 `let` 同名即為重新指定 |
@@ -114,4 +117,4 @@ finally { }                  最後、只能一個；不可用 loop/while/無 ti
 
 ## 不支援
 
-在運算式中呼叫副程式、遞迴、import、goto / 標籤、自動重試 / 自動重連、平行存取多台裝置（多台裝置可以，但依序執行）、字串運算（串接、長度、子字串、與數字互轉；字串變數本身可以用）、陣列索引、格式字串（`{x:X4}`）。需要時告訴使用者，並用 `repeat`、多個 `let`、`wait` 等方式改寫；斷線後要繼續跑，用 `try` / `catch comm` + `delay` + `retry`，並把 `connect` 放在 `try` 開頭（見 language.md 第 8 節）。
+在運算式中呼叫副程式、遞迴、import、goto / 標籤、自動重試 / 自動重連、平行存取多台裝置（多台裝置可以，但依序執行）、字串運算（串接、長度、子字串、與數字互轉；字串變數本身可以用）、陣列索引、格式字串（`{x:X4}`）、時間戳記 / 日期（只有 `elapsed`：從 script 開始的時間）、Timer 物件（用 `let t0 = elapsed`）。需要時告訴使用者，並用 `repeat`、多個 `let`、`wait` 等方式改寫；斷線後要繼續跑，用 `try` / `catch comm` + `delay` + `retry`，並把 `connect` 放在 `try` 開頭（見 language.md 第 8 節）。

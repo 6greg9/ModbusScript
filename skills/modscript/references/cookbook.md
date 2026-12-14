@@ -320,6 +320,48 @@ let n = 5
 log "bit {n} = {(hr[3] >> n) & 1}"              // bit 索引是變數時用位移
 ```
 
+## 量測回應時間（`elapsed`）
+
+```mbs
+connect tcp "192.168.1.10:502"
+
+coil[0] = ON                                    // 啟動命令
+let t0 = elapsed
+wait di[0] == ON timeout 5s else fail "5 秒內沒有回應"
+let dt = elapsed - t0
+log "回應時間 {dt}"
+hr[200] = dt / 1ms                              // 毫秒數寫給 PLC（時間不能直接寫入）
+expect dt < 2s else fail "回應太慢：{dt}"
+```
+
+## 等數值穩定一段時間（`wait … for`）
+
+```mbs
+connect tcp "192.168.1.10:502"
+
+// 壓力要連續 10 秒都在範圍內；中途掉出範圍就重新計時
+wait ir[0] >= 480 and ir[0] <= 520 for 10s every 500ms timeout 2m else fail "壓力沒有穩定"
+log "壓力穩定"
+```
+
+## 每隔一段時間做一次（週期）
+
+`delay` 加上讀寫的時間會讓迴圈每圈都晚一點；用 `elapsed` 判斷時間到了沒有，就不會越跑越慢：
+
+```mbs
+connect tcp "192.168.1.10:502"
+
+let last = elapsed
+loop {
+    let v = ir[0]                               // 每秒讀一次
+    if elapsed - last >= 1m {                   // 每分鐘寫一次彙總
+        hr[300] = v
+        let last = last + 1m
+    }
+    delay 1s
+}
+```
+
 ## 脈衝（pulse）
 
 ```mbs

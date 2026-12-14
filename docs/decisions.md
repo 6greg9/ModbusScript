@@ -996,3 +996,104 @@ CLI、GUI、編輯器：
 - Interpreter：呼叫時建立新的 `Scope`（沒有 parent）、新的 `LoopIterations`、裝置參數 → 裝置名稱的對照表；`RegRef.Device` 是裝置參數時，讀寫前換成呼叫時傳入的裝置。`Flow.Return` 和 `Retry` 一樣穿過迴圈、`if`、`try`、`catch`，回到 `Invoke`。
 - GUI 的 `LineStateTracker`：副程式本體的迴圈鏈從本體自己算起，和 `LoopIterations` 一致。
 - 測試：`tests/ModScript.Language.Tests/SubroutineLanguageTests.cs`（語法、靜態檢查、格式化、自動完成）、`tests/ModScript.Runtime.Tests/SubroutineTests.cs`（執行、裝置參數、return、錯誤與呼叫路徑、Step Over / Into / Out、trace）、`tests/ModScript.Ui.Tests/SubroutineUiTests.cs`（行狀態、狀態列、Step 命令）。
+
+## 時間
+
+**D-052 經過時間 `elapsed`、Duration 換成數字、`wait … for`**
+時間長度已經有了（`Duration`：`500ms`、`5s`、`2m`、`1h`，可以加減、乘除數字、互相比較），但 script 裡**量不到時間**：`wait` 只能設上限，不知道實際等了多久；`delay` 不準時，`loop` 裡「每分鐘做一次」只能數圈數；「條件要連續成立 10 秒」只能用迴圈加計數硬寫。這三種是 Modbus 測試與監看最常見的時間需求：
+
+1. 量測：送出命令後裝置多久回應、一段流程跑了多久，超過就算不通過。
+2. 週期：`loop` 裡每秒讀一次、每分鐘才寫一次彙總。
+3. 持續成立：壓力穩定 10 秒、訊號去彈跳（PLC 的 TON 計時器）。
+
+這一項只做三件小事，不加新的型別：
+
+```mbs
+coil[0] = ON
+let t0 = elapsed
+wait di[0] == ON timeout 5s else fail "沒有回應"
+let dt = elapsed - t0
+hr[200] = dt / 1ms                      // 回應時間（毫秒）寫給 PLC
+expect dt < 2s else fail "回應太慢：{dt}"
+
+wait ir[0] > 500 for 10s timeout 2m else fail "壓力沒有穩定"
+```
+
+`elapsed`：
+
+- 內建的唯讀值，型別是 Duration：從 script 開始執行（`ScriptStarted`）到現在經過的時間。
+- 叫 `elapsed` 而不是 `now`，避免讓人以為是牆上時間。用單調時鐘（Interpreter 現有的 `Stopwatch`），不受系統改時間影響；起點和 CLI trace 每行前面的 `[  1.234s]` 相同（都是 script 開始的時候）。
+- **取到整數毫秒**（捨去）。不然印出來是 `1234.568ms`（`FormatDuration` 依值印出，見 Values.cs），也沒有意義：Modbus 交易本身就是毫秒等級。
+- 暫停的時間也算進去，和 SPEC 8.2「`delay` 與 `wait` 在 Pause 時照常計時」一致。所以單步除錯時量到的時間沒有意義；文件要寫明。
+- `finally` 裡照常可用，繼續累加，不歸零。副程式裡也可以用（它不是變數，D-051 的範圍隔離不影響）。
+- 每次求值都重新取時間，沒有快取。同一個陳述句裡寫兩次 `elapsed` 可能差幾毫秒；要比較就先 `let`。
+- `elapsed` 成為**保留字**：`let elapsed = 1` 是語法錯誤（MS1001）；既有 script 用它當變數名稱要改名。
+
+Duration 換成數字：
+
+- 新增 **Duration ÷ Duration → Int**，捨去小數（和 `Int / Int` 的整數除法相同，SPEC 6.1）。`dt / 1ms` 是毫秒數、`dt / 1s` 是秒數。除數是 0 → 照舊 MS3203「除以 0」。
+- 結果固定是 Int，靜態檢查才判斷得出型別；要小數就寫 `(dt / 1ms) / 1000.0`。
+- 數字換成 Duration 本來就能寫：`hr[0] * 1ms`。
+- 理由：寫進暫存器、和 PLC 的設定值比較都要數字；Duration 不能直接寫進暫存器（SPEC 6.2 的寫入規則只收數值）。
+- 不做 `Duration % Duration`、`Duration` 直接寫入暫存器的隱式轉換（單位不明）。
+
+`wait 條件 for 時間`：
+
+```text
+wait cond [for T] [every T] [timeout T] [else fail "msg"]
+```
+
+- 條件要**連續**成立 `for` 的時間才算過。第一次輪詢看到成立就開始計時；之後任何一次輪詢看到不成立，就重新計時。
+- 只能在輪詢的時間點觀察：兩次輪詢之間短暫不成立看不到。要更細就縮短 `every`；文件要寫明。
+- 計時到期前的最後一次等待縮短為剩餘時間（和 D-016 的逾時處理相同），到期時再輪詢一次，仍成立才算過。所以 `for 10s every 3s` 會在 0、3、6、9、10 秒輪詢。
+- `timeout` 是從 `wait` 開始算的**總時間**，不是成立之後的時間。持續成立還沒滿就逾時 → 照舊 MS3003（wait 逾時），訊息加上「最長連續成立 X」。
+- `for 0ms` 等同沒寫 `for`。
+- 子句順序照文法固定為 `for`、`every`、`timeout`、`else`（和現在的 `every` 在 `timeout` 前面一樣，formatter 不重排）。
+- 沒有 timeout 的 `wait … for` 仍然是「沒有 timeout 的 wait」：`finally` 裡不能用（MS1111）。
+
+靜態檢查：
+
+| 代碼 | 嚴重度 | 規則 |
+|---|---|---|
+| MS1109 | Error | （擴充）`for` 的值不是 Duration |
+| MS1126 | Error | `wait … for T timeout U`，兩者都能在編譯期判定且 `T > U`：永遠不會成功 |
+
+`elapsed` 不需要新的代碼：不能指定是語法錯誤；型別錯誤照既有的型別檢查（例如 `elapsed + 1`）。
+
+事件、CLI、GUI：
+
+- `LineWaiting` 增加 `Held` 與 `HoldFor`（都是 `TimeSpan?`）：有 `for` 時分別是目前已連續成立的時間（不成立為 0）與要求的時間；沒有 `for` 為 null。CLI 與 GUI 要顯示「/ 10s」，`for` 的值可能是運算式，所以由事件帶出求值後的值。
+- 「已成立」的時間是量到的值，不會剛好是整數：1 秒以上顯示到 0.1 秒（`6.1s`），不到 1 秒顯示整數毫秒（`450ms`），捨去（`ValueFormatter.FormatMeasured` / `FormatHeld`）。
+- CLI trace 的 `WAIT #3 612` 在有 `for` 時變成 `WAIT #3 612（已成立 6s / 10s）`。既有 examples 沒有 `for`，golden trace 不變。
+- GUI 的 `wait` 行內資訊（D-033）同樣加上「已成立 6s / 10s」。
+- 封包面板的 wait 群組摘要（D-032）也加上「已成立 …」；log 檔（D-046）的 `TRACE` `WAIT` 行和 CLI trace 相同。
+- 自動完成：運算式位置列出 `elapsed`（和 `ON`、`true` 等常數一起）；`wait` 條件後面列出 `for`（和 `every`、`timeout` 一起）。語法高亮把 `for` 當關鍵字、`elapsed` 當常數。
+
+不做：
+
+- **時間戳記 / 日期型別**：要處理格式化、時區、日期運算，而語言刻意不做格式字串。log 檔和 GUI 輸出每一行本來就有時間。要把日期時間寫進 PLC 的時鐘時，再考慮加 `clock_hour` 這類整數值，不做完整的日期型別。
+- **Timer 物件**（`timer t`、`t.start`、`t.done`）：`let t0 = elapsed` 加減法就涵蓋了，多一種東西要多解釋它的生命週期、暫停與範圍（副程式看不到外面的變數）。
+- **整段流程的逾時**（`try timeout 30s { … }`）：要能中斷裡面進行中的 `wait` / `delay`，是另一件事，有需要再決定。
+- 暫停時停止計時（`elapsed`、`delay`、`wait` 一起改）：要一起改 SPEC 8.2，第一版不做。
+- Duration 顯示成 `1h2m3.456s` 這種組合格式：會改變既有輸出，不在這一項。
+- 換成 `TimeProvider` 讓測試可以控制時間：測試照既有的 `wait` / `delay` 測試，用短時間與「至少 / 至多」判斷。
+
+影響範圍：
+
+文法（`elapsed` 原子運算式、`waitStmt` 加 `('for' expr)?`）、AST（`ElapsedExpr`、`WaitStmt.HoldFor`）、ConstEval（Duration ÷ Duration，供 MS1126 等編譯期判定）、AstBuilder、Analyzer（型別、MS1109、MS1126）、Interpreter（`elapsed`、`wait … for`）、Operations（Duration ÷ Duration）、事件（`LineWaiting.HeldFor`）、CLI trace、GUI 的 wait 資訊、自動完成、語法高亮、`skills/modscript/references/`（language、diagnostics、cookbook：量測回應時間、週期工作、等待穩定）、`docs/wiki`、SPEC 第 4、5、6.1、8.3 節。
+
+測試：語法與靜態檢查（保留字、MS1109、MS1126、型別）、Duration ÷ Duration、`elapsed` 單調遞增且取整數毫秒、`wait … for` 的重新計時與逾時訊息（FakeTransport 的 `BeforeRequest` 依輪詢次數改值）、CLI trace 與 GUI 的「已成立」顯示。
+
+使用者已確認（2026-12-14）：以下 5 點照草案。
+
+1. 名稱用 `elapsed`（另一個選擇是 `uptime` 或 `now`），並且成為保留字。
+2. 暫停的時間算進 `elapsed`。
+3. Duration ÷ Duration 固定得到 Int（捨去小數）。
+4. 持續成立用 `wait … for T`（另一個選擇是 `hold T`；`for` 成為保留字，以後就不能拿來當迴圈的關鍵字）。
+5. 不做時間戳記 / 日期型別與 Timer 物件。
+
+實作備註：
+
+- `elapsed` 用 Interpreter 既有的 `_clock`（`RunAsync` 開始時啟動的 `Stopwatch`），捨去到整數毫秒。
+- `wait … for`：`trueSince` 記下這一段連續成立從何時開始（`wait` 自己的 `Stopwatch` 時間），不成立就清掉；下一次等待取 `every`、到期剩餘時間、逾時剩餘時間三者最小的。`for` 是 0 或負值時等同沒寫。
+- 測試：`tests/ModScript.Language.Tests/TimeLanguageTests.cs`（語法、型別、MS1109、MS1126、自動完成）、`tests/ModScript.Runtime.Tests/TimeTests.cs`（`elapsed`、Duration ÷ Duration、`wait … for` 的重新計時與逾時訊息、trace）、`tests/ModScript.Ui.Tests/TimeUiTests.cs`（行狀態與封包面板的「已成立」）。

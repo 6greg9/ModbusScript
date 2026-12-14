@@ -20,7 +20,7 @@ public class CompletionTests
 
     private static List<string> Texts(string src) => At(src)?.Items.Select(i => i.Text).ToList() ?? [];
 
-    private static readonly string[] Values = ["coil", "di", "hr", "ir", "ON", "OFF", "true", "false", "not"];
+    private static readonly string[] Values = ["coil", "di", "hr", "ir", "ON", "OFF", "true", "false", "elapsed", "not"];
 
     // ───────────── 行首 ─────────────
 
@@ -126,7 +126,8 @@ public class CompletionTests
     // ───────────── wait / expect / while / repeat ─────────────
 
     [Theory]
-    [InlineData("wait hr[0] == 1 ▌", new[] { "every", "timeout", "else", "and", "or" })]
+    [InlineData("wait hr[0] == 1 ▌", new[] { "for", "every", "timeout", "else", "and", "or" })]
+    [InlineData("wait hr[0] == 1 for 10s ▌", new[] { "every", "timeout", "else" })]
     [InlineData("wait hr[0] == 1 every 50ms ▌", new[] { "timeout", "else" })]
     [InlineData("wait hr[0] == 1 timeout 1s ▌", new[] { "else" })]
     [InlineData("wait hr[0] == 1 else ▌", new[] { "fail" })]

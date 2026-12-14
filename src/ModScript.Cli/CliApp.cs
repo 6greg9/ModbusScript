@@ -324,7 +324,8 @@ public sealed class TracePrinter(TextWriter output, string[] sourceLines, bool t
                 break;
             case LineWaiting w when trace:
                 EnsureHeader(w.Time, w.Span.StartLine);
-                output.WriteLine($"{Indent}WAIT #{w.PollCount} {w.LastValue}");
+                output.WriteLine($"{Indent}WAIT #{w.PollCount} {w.LastValue}"
+                    + (ValueFormatter.HeldText(w) is { } held ? $"（{held}）" : ""));
                 break;
             case LogEmitted log when trace:
                 EnsureHeader(log.Time, log.Span.StartLine);

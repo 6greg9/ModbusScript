@@ -100,6 +100,7 @@ public sealed class Interpreter
     /// <summary>目前副程式的裝置參數 → 呼叫時傳入的裝置名稱（D-051）。主程式為空。</summary>
     private Dictionary<string, string> _deviceAlias = new();
     private Value? _returnValue;
+    /// <summary>從 script 開始的單調時鐘；`elapsed` 用它（D-052）。</summary>
     private readonly Stopwatch _clock = new();
     private int _started;
 
@@ -536,14 +537,20 @@ public sealed class Interpreter
 
     // ───────────── wait / delay ─────────────
 
+    /// <summary>`elapsed`：從 script 開始經過的時間，捨去到整數毫秒；暫停的時間也算（D-052）。</summary>
+    private TimeSpan Elapsed => TimeSpan.FromTicks(_clock.Elapsed.Ticks / TimeSpan.TicksPerMillisecond * TimeSpan.TicksPerMillisecond);
+
     private async ValueTask Wait(WaitStmt w, Scope scope, CancellationToken ct)
     {
+        TimeSpan? holdFor = w.HoldFor is null ? null : await EvalDuration(w.HoldFor, scope, new EvalContext(w.Span), ct, "for");
         var every = w.Every is null ? _waitEvery : await EvalDuration(w.Every, scope, new EvalContext(w.Span), ct, "every");
         TimeSpan? timeout = w.Timeout is null ? null : await EvalDuration(w.Timeout, scope, new EvalContext(w.Span), ct, "timeout");
         if (every <= TimeSpan.Zero) every = TimeSpan.FromMilliseconds(1);
 
         var sw = Stopwatch.StartNew();
         int poll = 0;
+        TimeSpan? trueSince = null;           // for：這一段連續成立從何時開始（sw 的時間）
+        var longestHeld = TimeSpan.Zero;
         while (true)
         {
             poll++;
@@ -561,16 +568,38 @@ public sealed class Interpreter
             {
                 result = shown = await Eval(w.Condition, scope, ctx, ct);
             }
-            Emit(new LineWaiting(Now, w.Span, poll, ValueFormatter.Format(shown)));
-            if (Operations.Truthy(result, w.Condition.Span)) return;
+            var ok = Operations.Truthy(result, w.Condition.Span);
+            if (holdFor is not { } need || need <= TimeSpan.Zero)
+            {
+                Emit(new LineWaiting(Now, w.Span, poll, ValueFormatter.Format(shown)));
+                if (ok) return;
+            }
+            else
+            {
+                // 持續成立（D-052）：只看輪詢的時間點；一次不成立就重新計時
+                var at = sw.Elapsed;
+                if (ok) trueSince ??= at;
+                else trueSince = null;
+                var held = trueSince is { } since ? at - since : TimeSpan.Zero;
+                if (held > longestHeld) longestHeld = held;
+                Emit(new LineWaiting(Now, w.Span, poll, ValueFormatter.Format(shown), held, need));
+                if (ok && held >= need) return;
+            }
 
             var wait = every;
+            if (trueSince is not null && holdFor is { } h && h - (sw.Elapsed - trueSince.Value) is var toGo && toGo < wait)
+                wait = toGo;                  // 到期時再輪詢一次（和逾時的處理相同，D-016）
             if (timeout is { } t)
             {
                 var remaining = t - sw.Elapsed;
                 if (remaining <= TimeSpan.Zero)
+                {
+                    var held = holdFor is { } hf && hf > TimeSpan.Zero
+                        ? $"，最長連續成立 {ValueFormatter.FormatMeasured(longestHeld)} / {ValueFormatter.FormatDuration(hf)}"
+                        : "";
                     await Fail(w.ElseFail, scope, w.Span, RuntimeCodes.WaitTimeout,
-                        $"wait 逾時（{ValueFormatter.FormatDuration(t)}，輪詢 {poll} 次，最後值 {ValueFormatter.Format(shown)}）", ct);
+                        $"wait 逾時（{ValueFormatter.FormatDuration(t)}，輪詢 {poll} 次，最後值 {ValueFormatter.Format(shown)}{held}）", ct);
+                }
                 if (remaining < wait) wait = remaining;
             }
             await DelayAsync(wait, ct);
@@ -747,6 +776,7 @@ public sealed class Interpreter
             case FloatLiteral f: return new FloatValue(f.Value);
             case BoolLiteral b: return BoolValue.Of(b.Value);
             case DurationLiteral d: return new DurationValue(d.Value);
+            case ElapsedExpr: return new DurationValue(Elapsed);
             case StringLiteral s: return new StringValue(await Interpolate(s, scope, ctx, ct));
             case VarExpr v:
                 return scope.TryGet(v.Name, out var val)

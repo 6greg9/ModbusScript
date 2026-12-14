@@ -25,7 +25,7 @@
 
     <Keywords color="Keyword">
       <Word>connect</Word><Word>tcp</Word><Word>rtu</Word><Word>unit</Word><Word>timeout</Word>
-      <Word>option</Word><Word>let</Word><Word>wait</Word><Word>every</Word><Word>else</Word>
+      <Word>option</Word><Word>let</Word><Word>wait</Word><Word>for</Word><Word>every</Word><Word>else</Word>
       <Word>fail</Word><Word>delay</Word><Word>expect</Word><Word>log</Word><Word>if</Word>
       <Word>repeat</Word><Word>as</Word><Word>while</Word><Word>loop</Word><Word>break</Word><Word>continue</Word>
       <Word>finally</Word><Word>not</Word><Word>and</Word><Word>or</Word>
@@ -41,7 +41,7 @@
     </Keywords>
 
     <Keywords color="Constant">
-      <Word>ON</Word><Word>OFF</Word><Word>true</Word><Word>false</Word>
+      <Word>ON</Word><Word>OFF</Word><Word>true</Word><Word>false</Word><Word>elapsed</Word>
     </Keywords>
 
     <Rule color="Number">\b0x[0-9a-fA-F]+\b|\b[0-9]+(ms|s|m|h)\b|\b[0-9]+(\.[0-9]+)?\b</Rule>

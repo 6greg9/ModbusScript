@@ -75,9 +75,9 @@ public static class ScriptCompletion
     }
 
     private static readonly string[] Spaces = ["coil", "di", "hr", "ir"];
-    private static readonly string[] Constants = ["ON", "OFF", "true", "false"];
+    private static readonly string[] Constants = ["ON", "OFF", "true", "false", "elapsed"];   // elapsed（D-052）
     private static readonly string[] Types = ["u16", "i16", "u32", "i32", "f32", "f64", "ascii"];
-    private static readonly string[] WaitModifiers = ["every", "timeout", "else"];
+    private static readonly string[] WaitModifiers = ["for", "every", "timeout", "else"];
 
     // ───────────────────────── 進入點 ─────────────────────────
 
@@ -430,7 +430,7 @@ public static class ScriptCompletion
         }
         if (lastMod >= 0 && modifiers[lastMod] == "else") return null;   // else fail "…" 之後
         var remaining = modifiers.Skip(lastMod + 1).ToArray();
-        // every / timeout 後面是時間，不接 and / or
+        // for / every / timeout 後面是時間，不接 and / or
         return Expression(rest.Skip(lastIdx < 0 ? 1 : lastIdx + 1).ToList(), state, remaining, logic: lastMod < 0);
     }
 
@@ -462,7 +462,7 @@ public static class ScriptCompletion
         return items;
     }
 
-    private static readonly HashSet<string> OperandEndKeywords = ["ON", "OFF", "true", "false", "u16", "i16", "u32", "i32", "f32", "f64", "ascii"];
+    private static readonly HashSet<string> OperandEndKeywords = ["ON", "OFF", "true", "false", "elapsed", "u16", "i16", "u32", "i32", "f32", "f64", "ascii"];
 
     private static bool EndsOperand(IToken t) =>
         t.Type is ModScriptLexer.ID or ModScriptLexer.INT or ModScriptLexer.HEX or ModScriptLexer.FLOAT
@@ -474,7 +474,7 @@ public static class ScriptCompletion
     private static bool StartsOperand(IToken t) => t.Text is
         "(" or "[" or "," or "=" or ".." or "+" or "-" or "*" or "/" or "%" or "<<" or ">>" or "&" or "|" or "~"
         or "==" or "!=" or "<" or "<=" or ">" or ">="
-        or "not" or "and" or "or" or "every" or "timeout";
+        or "not" or "and" or "or" or "for" or "every" or "timeout";
 
     private static bool InsideBrackets(List<IToken> tokens)
     {

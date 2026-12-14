@@ -22,7 +22,10 @@ public sealed record ScriptStarted(DateTimeOffset Time) : ExecEvent(Time);
 public sealed record LineEntered(DateTimeOffset Time, SourceSpan Span, IReadOnlyList<int> LoopIterations,
     IReadOnlyList<CallFrame>? CallStack = null) : ExecEvent(Time);
 public sealed record LineExited(DateTimeOffset Time, SourceSpan Span, LineResult Result) : ExecEvent(Time);
-public sealed record LineWaiting(DateTimeOffset Time, SourceSpan Span, int PollCount, string LastValue) : ExecEvent(Time);
+/// <param name="Held">`wait … for` 時，條件目前已連續成立的時間（不成立為 0）；沒有 for 為 null（D-052）。</param>
+/// <param name="HoldFor">`wait … for` 要求的時間；沒有 for 為 null。</param>
+public sealed record LineWaiting(DateTimeOffset Time, SourceSpan Span, int PollCount, string LastValue,
+    TimeSpan? Held = null, TimeSpan? HoldFor = null) : ExecEvent(Time);
 /// <summary>送出的封包。Device 為裝置名稱，預設裝置為 null（D-049）。</summary>
 public sealed record FrameSent(DateTimeOffset Time, SourceSpan Span, byte[] Bytes, string? Device = null) : ExecEvent(Time);
 /// <summary>收到的封包。Device 為裝置名稱，預設裝置為 null（D-049）。</summary>

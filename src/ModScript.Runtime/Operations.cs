@@ -86,6 +86,8 @@ internal static class Operations
                 {
                     BinaryOp.Add => new DurationValue(x.V + y.V),
                     BinaryOp.Sub => new DurationValue(x.V - y.V),
+                    // 換成數字：dt / 1ms 是毫秒數，捨去小數（D-052）
+                    BinaryOp.Div => y.V.Ticks == 0 ? throw DivZero(span) : new IntValue(x.V.Ticks / y.V.Ticks),
                     _ => throw Unsupported(op, a, b, span),
                 };
             case (DurationValue d, IntValue or FloatValue) when op is BinaryOp.Mul or BinaryOp.Div:

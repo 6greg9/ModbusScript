@@ -144,6 +144,13 @@ public sealed class Analyzer
             Error(DiagnosticCodes.NotDuration, $"{what} 必須是時間（例如 500ms、5s），這裡是 {Describe(t)}", e.Span);
     }
 
+    /// <summary>把時間寫成字面值的樣子（5s、1500ms）。</summary>
+    private static string Format(TimeSpan t) =>
+        t.Ticks % TimeSpan.TicksPerHour == 0 && t != TimeSpan.Zero ? $"{t.Ticks / TimeSpan.TicksPerHour}h"
+        : t.Ticks % TimeSpan.TicksPerMinute == 0 && t != TimeSpan.Zero ? $"{t.Ticks / TimeSpan.TicksPerMinute}m"
+        : t.Ticks % TimeSpan.TicksPerSecond == 0 && t != TimeSpan.Zero ? $"{t.Ticks / TimeSpan.TicksPerSecond}s"
+        : $"{t.TotalMilliseconds:0.###}ms";
+
     private static string Describe(StaticType t) => t switch
     {
         StaticType.Int => "整數", StaticType.Float => "浮點數", StaticType.Bool => "布林",
@@ -192,8 +199,13 @@ public sealed class Analyzer
                 break;
             case WaitStmt w:
                 CheckExpr(w.Condition);
+                if (w.HoldFor is { } hf) { CheckExpr(hf); RequireDuration(hf, "for"); }
                 if (w.Every is { } ev) { CheckExpr(ev); RequireDuration(ev, "every"); }
                 if (w.Timeout is { } to) { CheckExpr(to); RequireDuration(to, "timeout"); }
+                if (w.HoldFor is { } hold && w.Timeout is { } limit
+                    && ConstEval.Evaluate(hold) is TimeSpan holdT && ConstEval.Evaluate(limit) is TimeSpan limitT && holdT > limitT)
+                    Error(DiagnosticCodes.HoldLongerThanTimeout,
+                        $"for {Format(holdT)} 比 timeout {Format(limitT)} 長，條件不可能在逾時前持續成立那麼久", hold.Span);
                 if (w.ElseFail is { } wf) CheckStmt(wf);
                 if (_inFinally && w.Timeout is null)
                     Error(DiagnosticCodes.InvalidInFinally, "finally 內的 wait 必須指定 timeout", w.Span);
@@ -855,6 +867,7 @@ public sealed class Analyzer
             case FloatLiteral: return StaticType.Float;
             case BoolLiteral: return StaticType.Bool;
             case DurationLiteral: return StaticType.Duration;
+            case ElapsedExpr: return StaticType.Duration;
             case StringLiteral: return StaticType.String;
             case ArrayExpr: return StaticType.Array;
             case VarExpr v: return Lookup(v.Name)?.Type ?? StaticType.Unknown;
@@ -877,6 +890,7 @@ public sealed class Analyzer
                     return lt == StaticType.Int && rt == StaticType.Int ? StaticType.Int : StaticType.Unknown;
                 if (lt == StaticType.Duration || rt == StaticType.Duration)
                 {
+                    if (b.Op is BinaryOp.Div && lt == rt) return StaticType.Int;   // dt / 1ms（D-052）
                     if (b.Op is BinaryOp.Add or BinaryOp.Sub && lt == rt) return StaticType.Duration;
                     if (b.Op is BinaryOp.Mul or BinaryOp.Div && rt is StaticType.Int or StaticType.Float) return StaticType.Duration;
                     if (b.Op is BinaryOp.Mul && lt is StaticType.Int or StaticType.Float) return StaticType.Duration;

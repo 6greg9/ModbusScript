@@ -129,7 +129,7 @@ public sealed class SubTable
         UnitStmt u => [u.Value],
         WriteStmt w => [w.Target, w.Value],
         LetStmt l => [l.Value],
-        WaitStmt w => new[] { w.Condition, w.Every, w.Timeout, w.ElseFail?.Message }.OfType<Expr>(),
+        WaitStmt w => new[] { w.Condition, w.HoldFor, w.Every, w.Timeout, w.ElseFail?.Message }.OfType<Expr>(),
         DelayStmt d => [d.Duration],
         ExpectStmt e => new[] { e.Condition, e.ElseFail?.Message }.OfType<Expr>(),
         FailStmt f => f.Message is { } m ? [m] : [],

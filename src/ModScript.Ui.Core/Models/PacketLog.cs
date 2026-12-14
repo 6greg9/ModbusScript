@@ -80,6 +80,11 @@ public sealed partial class PacketGroup : ObservableObject
     [NotifyPropertyChangedFor(nameof(Summary))]
     private string _lastValue = "";
 
+    /// <summary>`wait … for` 的進度；沒有 for 為 null（D-052）。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Summary))]
+    private string? _held;
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowTransactions))]
     private bool _isExpanded;
@@ -90,7 +95,7 @@ public sealed partial class PacketGroup : ObservableObject
     /// <summary>wait 群組預設收合。</summary>
     public bool ShowTransactions => !IsWait || IsExpanded;
 
-    public string Summary => IsWait ? $"×{PollCount}，最後值 {LastValue}" : "";
+    public string Summary => IsWait ? $"×{PollCount}，最後值 {LastValue}" + (Held is { } h ? $"，{h}" : "") : "";
 }
 
 /// <summary>
@@ -179,6 +184,7 @@ public sealed class PacketLog
                     g.IsWait = true;
                     g.PollCount = w.PollCount;
                     g.LastValue = w.LastValue;
+                    g.Held = ValueFormatter.HeldText(w);
                     TrimWait(g);
                 }
                 break;

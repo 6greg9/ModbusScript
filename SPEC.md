@@ -10,7 +10,7 @@ ModScript 是一個用來操作 Modbus 裝置的腳本語言與執行器。
 ## 1. 範圍
 
 ### 要做
-- 語言：連線、讀寫 coil / discrete input / input register / holding register、變數、運算式、`wait`、`delay`、`expect`、`log`、`if`、`repeat`、`while`、`loop`、`break`、`continue`（D-050）、`finally`、副程式 `sub` / `return`（D-051）
+- 語言：連線、讀寫 coil / discrete input / input register / holding register、變數、運算式、`wait`、`delay`、`expect`、`log`、`if`、`repeat`、`while`、`loop`、`break`、`continue`（D-050）、`finally`、副程式 `sub` / `return`（D-051）、經過時間 `elapsed` 與 `wait … for`（D-052）
 - 傳輸：Modbus TCP、Modbus RTU（serial）
 - 執行器：逐陳述句執行、執行事件（行進入/離開、封包、log）、Run / Step / Pause / Stop、斷點
 - 工具：CLI 執行器（含 trace 輸出）、之後的 GUI（逐行高亮 + 封包面板）
@@ -151,7 +151,7 @@ finally {
 | `option key = value` | 見 4.7 |
 | `reg = expr` | 寫入 |
 | `let name = expr` | 宣告或重新指定變數 |
-| `wait expr [every T] [timeout T] [else fail "msg"]` | 輪詢到 expr 為真。預設 `every 100ms`；沒寫 timeout 就無限等待（仍可被 Stop） |
+| `wait expr [for T] [every T] [timeout T] [else fail "msg"]` | 輪詢到 expr 為真。預設 `every 100ms`；沒寫 timeout 就無限等待（仍可被 Stop）。有 `for` 時 expr 要在輪詢中**連續**成立 T 才算過，一次不成立就重新計時；timeout 是從 `wait` 開始的總時間（D-052） |
 | `delay expr` | 等待指定時間，expr 必須是時間型別 |
 | `expect expr [else fail "msg"]` | 不成立時 script 以失敗結束 |
 | `fail ["msg"]` | 立即以失敗結束 |
@@ -173,7 +173,7 @@ finally {
 
 | 優先 | 運算子 |
 |---|---|
-| 1 | `( )`、位址讀取、陣列 `[a, b]`、字面值、變數 |
+| 1 | `( )`、位址讀取、陣列 `[a, b]`、字面值、變數、`elapsed` |
 | 2 | 一元 `-`、`~` |
 | 3 | `*` `/` `%` |
 | 4 | `+` `-` |
@@ -186,6 +186,8 @@ finally {
 | 11 | `or` |
 
 `not a == b` 解析為 `not (a == b)`。`and`、`or` 為短路求值。
+
+`elapsed`（D-052）：從 script 開始經過的時間（Duration），單調時鐘、捨去到整數毫秒，暫停的時間也算；每次求值重新取時間。保留字。
 
 **位址出現在運算式中即為讀取。** 同一個陳述句的一次求值中，相同的 `(裝置, unit, 空間, 起始位址, 長度, 型別)` 只讀一次（快取在該次求值內）。`wait` 每次輪詢都是新的一次求值。
 
@@ -232,7 +234,7 @@ optionStmt   : 'option' ID '=' (ID | literal) ;
 writeStmt    : regRef '=' expr ;
 letStmt      : 'let' ID '=' expr ;
 
-waitStmt     : 'wait' expr ('every' expr)? ('timeout' expr)? ('else' failStmt)? ;
+waitStmt     : 'wait' expr ('for' expr)? ('every' expr)? ('timeout' expr)? ('else' failStmt)? ;   // for：D-052
 delayStmt    : 'delay' expr ;
 expectStmt   : 'expect' expr ('else' failStmt)? ;
 failStmt     : 'fail' STRING? ;
@@ -261,6 +263,7 @@ expr         : '(' expr ')'                                          # Paren
              | '[' expr (',' expr)* ']'                              # Array
              | literal                                               # Lit
              | call                                                  # CallE     // 位置由 Analyzer 限制（MS1121）
+             | 'elapsed'                                             # Elapsed   // D-052
              | ID                                                    # Var
              | op=('-' | '~') expr                                   # Unary
              | expr op=('*' | '/' | '%') expr                        # Mul
@@ -313,7 +316,7 @@ WS           : [ \t]+ -> skip ;
 轉換規則：
 - `Int` 與 `Float` 混合運算結果為 `Float`。
 - `Bool` 可隱式轉為 `Int`（1/0）用於寫入 coil 或 bit；條件判斷中 `Int` 非 0 為真。
-- `Duration` 只能和 `Duration` 比較或加減，可乘除 `Int`/`Float`。
+- `Duration` 只能和 `Duration` 比較或加減，可乘除 `Int`/`Float`。`Duration / Duration` 得到 `Int`，捨去小數（`dt / 1ms` 是毫秒數；D-052）。
 - 整數除以 0、溢位等執行期錯誤 → script 失敗，錯誤指向該行。
 
 ### 6.2 寫入規則
@@ -372,9 +375,10 @@ Script 的結束狀態：`Completed`、`Failed`、`Stopped`。
 | MS1106 | Error | 範圍長度不是型別暫存器數的整數倍 |
 | MS1107 | Error | `break`（或 `continue`，D-050）不在迴圈內 |
 | MS1108 | Error | 在第一個 `connect` 之前執行 Modbus 讀寫（D-049 後依裝置判定） |
-| MS1109 | Error | `delay`/`every`/`timeout` 的值不是 Duration（可在編譯期判定時） |
+| MS1109 | Error | `delay`/`for`/`every`/`timeout` 的值不是 Duration（可在編譯期判定時） |
 | MS1110 | Error | 未知的 `option` key 或值 |
 | MS1111 | Error | `finally` 內使用 `loop`、`while` 或沒有 timeout 的 `wait` |
+| MS1126 | Error | `wait … for T timeout U`，T 比 U 長（兩者都能在編譯期判定時；D-052） |
 | MS2001 | Warning | `while` 條件為常數真，建議用 `loop` |
 | MS2002 | Error | 迴圈內沒有會阻塞的陳述句 |
 | MS2003 | Warning | 宣告了但沒使用的變數 |
@@ -412,7 +416,8 @@ public record ScriptStarted(DateTimeOffset Time) : ExecEvent(Time);
 public record LineEntered(DateTimeOffset Time, SourceSpan Span, IReadOnlyList<int> LoopIterations,
     IReadOnlyList<CallFrame>? CallStack = null) : ExecEvent(Time);   // CallStack：D-051
 public record LineExited(DateTimeOffset Time, SourceSpan Span, LineResult Result) : ExecEvent(Time); // Ok / Failed
-public record LineWaiting(DateTimeOffset Time, SourceSpan Span, int PollCount, string LastValue) : ExecEvent(Time);
+public record LineWaiting(DateTimeOffset Time, SourceSpan Span, int PollCount, string LastValue,
+    TimeSpan? Held = null, TimeSpan? HoldFor = null) : ExecEvent(Time);   // Held / HoldFor：wait … for（D-052）
 public record FrameSent(DateTimeOffset Time, SourceSpan Span, byte[] Bytes) : ExecEvent(Time);
 public record FrameReceived(DateTimeOffset Time, SourceSpan Span, byte[] Bytes, TimeSpan Elapsed) : ExecEvent(Time);
 public record LogEmitted(DateTimeOffset Time, SourceSpan Span, string Message) : ExecEvent(Time);
@@ -509,3 +514,4 @@ modscript run script.mbs [--trace]    # 執行；--trace 顯示行號與封包
 - HSL Communication transport
 - Language Server（VS Code 語法高亮、診斷、補全）
 - 副程式（已實作，見 docs/decisions.md D-051：`sub`、`return`、裝置參數）；`include` / 多檔案仍未做
+- 經過時間 `elapsed`、`wait … for`（已實作，見 docs/decisions.md D-052）；時間戳記 / 日期型別、Timer 物件不做

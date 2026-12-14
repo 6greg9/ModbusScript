@@ -75,6 +75,8 @@ public static class DiagnosticCodes
     public const string InvalidReturn = "MS1123";
     public const string RecursiveCall = "MS1124";
     public const string InvalidInSub = "MS1125";
+    /// <summary>`wait … for T timeout U`：T 比 U 長，永遠不會成功（D-052）。</summary>
+    public const string HoldLongerThanTimeout = "MS1126";
     public const string WhileTrue = "MS2001";
     public const string LoopWithoutBlocking = "MS2002";
     public const string UnusedVariable = "MS2003";

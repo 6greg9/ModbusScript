@@ -18,7 +18,7 @@
 | MS1106 | Error | 範圍長度不是型別暫存器數的整數倍 | `hr[0..3]:f32`（4 個暫存器 = 2 個 f32）；`hr[0..2]:f32` 不行 |
 | MS1107 | Error | `break` 或 `continue` 不在迴圈內（副程式內要在副程式自己的迴圈裡，不能跳出副程式） | 只能用在 `repeat`/`while`/`loop`；要提前結束 script 用 `fail` |
 | MS1108 | Error | 在第一個 `connect` 之前讀寫位址（含 finally 但整個檔案沒有 connect）；多台裝置時依裝置判斷：`plc.hr[0]` 要在 `connect … as plc` 之後 | 把 `connect` 放在最前面 |
-| MS1109 | Error | `delay`/`every`/`timeout` 的值不是時間 | 加單位：`delay 500ms`，不是 `delay 500` |
+| MS1109 | Error | `delay`/`for`/`every`/`timeout` 的值不是時間 | 加單位：`delay 500ms`，不是 `delay 500` |
 | MS1110 | Error | 未知的 option key 或值 | 見 language.md 第 6 節；`wait_every` 的值要是時間 |
 | MS1111 | Error | finally 內使用 `loop`、`while`、沒有 timeout 的 `wait`、`retry`（含 finally 呼叫的副程式內） | finally 有 5 秒上限：用 `repeat` 或加 `timeout`；finally 內的 `try` 可以用，但不能 `retry` |
 | MS1112 | Error | `connect` 選項錯誤：未知 key（TCP 不能用 baud/parity/stopbits）、重複、值不合法、TCP 位址格式錯 | unit 1–247、parity `N`/`E`/`O`、stopbits 1/2、`"host:port"` |
@@ -35,6 +35,7 @@
 | MS1123 | Error | `return` 用錯：在主程式或 `finally` 裡、同一個 `sub` 混用帶值與不帶值的 `return`、`let x = f()` 的 `f` 沒有回傳值 | 主程式要提早結束用 `fail` 或 `break`；`return` 全部帶值或全部不帶值 |
 | MS1124 | Error | 遞迴呼叫（副程式直接或間接呼叫自己） | 改成迴圈 |
 | MS1125 | Error | `sub` 不在檔案最上層（在區塊、`finally`、另一個 `sub` 內）；副程式內使用 `connect`、`option`、`unit` | `sub` 移到最上層；連線與 option 寫在主程式 |
+| MS1126 | Error | `wait … for T timeout U` 的 T 比 U 長，條件不可能在逾時前持續成立那麼久 | 延長 `timeout`，或縮短 `for` |
 | MS2001 | Warning | `while` 條件永遠成立 | 改用 `loop { }` |
 | MS2002 | Error | 迴圈內沒有會阻塞的動作（`delay`、`wait`、位址讀寫） | 加 `delay`，或確認邏輯；純計算的迴圈請改寫 |
 | MS2003 | Warning | 變數宣告了沒有使用（含 `repeat ... as i` 的 `i`） | 刪掉，或拿掉 `as i` |
@@ -52,7 +53,7 @@
 | `hr[0] = 1; hr[1] = 2` | 沒有 `;`，一行一個陳述句 | 拆成兩行 |
 | `delay 1.5s` | 時間只能是整數 | `delay 1500ms` |
 | `log hr[0]` | `log` 只接受字串 | `log "{hr[0]}"` |
-| `let unit = 1`、`let timeout = 5s`、`let continue = 1`、`let sub = 1` | 保留字不能當變數名 | 換名稱，例如 `slave`、`limit` |
+| `let unit = 1`、`let timeout = 5s`、`let continue = 1`、`let sub = 1`、`let elapsed = 0` | 保留字不能當變數名 | 換名稱，例如 `slave`、`limit` |
 | `log "tab\t"` | 不支援的跳脫 | 只有 `\"` `\\` `\n` |
 | `log "{x"` / `log "a}b"` | 插值沒關 / 單獨的 `}` | `{x}`；大括號本身寫 `{{` `}}` |
 | `hr[0].n`（n 是變數） | bit 必須是整數字面值 | 用位元運算：`(hr[0] >> n) & 1` |
@@ -68,7 +69,7 @@
 |---|---|---|---|
 | MS3001 | `fail` | 執行到 `fail` | script 自己判定的失敗，看訊息 |
 | MS3002 | `check` | `expect` 不成立（含 `expect … else fail "…"`） | 裝置狀態不符預期 |
-| MS3003 | `check` | `wait` 逾時（訊息含輪詢次數與最後值；含 `else fail`） | 確認條件、位址、bit、型別；或延長 timeout |
+| MS3003 | `check` | `wait` 逾時（訊息含輪詢次數與最後值；有 `for` 時含最長連續成立多久；含 `else fail`） | 確認條件、位址、bit、型別；或延長 timeout |
 | MS3004 | `check` | `while` 逾時 | 同上 |
 | MS3101 | `modbus` | Modbus exception response（附功能碼與 exception code） | 01 不支援的功能碼（試 `option write_mode = fc16`）、02 位址不存在（檢查 0/1-based）、03 值不合法、04 裝置故障、06 忙碌 |
 | MS3102 | `comm` | Modbus 逾時（裝置沒回應；拔線通常也是這個；有名稱的裝置訊息會加上「（裝置 名稱）」） | unit id、連線參數（baud/parity）、timeout、裝置是否在線。連線保留，下一筆交易前清空接收緩衝區 |
@@ -76,7 +77,7 @@
 | MS3104 | `comm` | 還沒 connect（或連線已因 MS3103 關閉）就讀寫；共用連線的裝置一起受影響，訊息會指出裝置名稱 | 先 `connect`；每台裝置要用自己的 `connect … as 名稱` 重新連線 |
 | MS3201 | `script` | 型別錯誤（例如 Bool 做算術、Float 寫進整數暫存器、條件是 Float、字串用 `==` `!=` 以外的運算、數值寫進 `:ascii`） | 依訊息修正；整數暫存器寫整數 |
 | MS3202 | `script` | 值超出範圍（寫入 u16 的 70000、coil 寫 2、陣列長度不符、`repeat` 負數、unit 超出 1–247、`:ascii` 寫入的字串比範圍長或含非 ASCII 字元） | 不會截斷；自己先轉換或檢查；`:ascii` 加大範圍或縮短字串 |
-| MS3203 | `script` | 整數溢位或除以 0 | |
+| MS3203 | `script` | 整數溢位或除以 0（含 `dt / 0ms`） | |
 | MS3204 | `script` | 位址錯誤（執行時才算出的位址超出範圍、範圍反向） | |
 | MS3205 | `script` | 寫入唯讀空間 | |
 | MS3206 | `script` | 變數未宣告（執行期） | |

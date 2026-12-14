@@ -110,7 +110,8 @@ public sealed record WriteStmt(RegRef Target, Expr Value, SourceSpan Span) : Stm
 
 public sealed record LetStmt(string Name, SourceSpan NameSpan, Expr Value, SourceSpan Span) : Stmt(Span);
 
-public sealed record WaitStmt(Expr Condition, Expr? Every, Expr? Timeout, FailStmt? ElseFail, SourceSpan Span) : Stmt(Span);
+/// <param name="HoldFor">`for T`：條件要連續成立這麼久才算過（D-052）。</param>
+public sealed record WaitStmt(Expr Condition, Expr? HoldFor, Expr? Every, Expr? Timeout, FailStmt? ElseFail, SourceSpan Span) : Stmt(Span);
 
 public sealed record DelayStmt(Expr Duration, SourceSpan Span) : Stmt(Span);
 
@@ -193,6 +194,9 @@ public sealed record RegRef(
 public sealed record ArrayExpr(IReadOnlyList<Expr> Items, SourceSpan Span) : Expr(Span);
 
 public sealed record VarExpr(string Name, SourceSpan Span) : Expr(Span);
+
+/// <summary>`elapsed`：從 script 開始經過的時間（Duration，整數毫秒；D-052）。</summary>
+public sealed record ElapsedExpr(SourceSpan Span) : Expr(Span);
 
 /// <summary>
 /// 呼叫副程式（D-051）。只能是 CallStmt 的內容或 LetStmt 的整個右邊；其他位置由 Analyzer 回報 MS1121。

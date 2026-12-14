@@ -60,4 +60,21 @@ public static class ValueFormatter
         if (t.Ticks % TimeSpan.TicksPerSecond == 0 && t != TimeSpan.Zero) return $"{t.Ticks / TimeSpan.TicksPerSecond}s";
         return t.TotalMilliseconds.ToString("0.###", CultureInfo.InvariantCulture) + "ms";
     }
+
+    /// <summary>
+    /// 量到的時間的概略顯示（`wait … for` 的「已成立」，D-052）：1 秒以上取到 0.1 秒（6.1s），
+    /// 不到 1 秒取整數毫秒（450ms）。量到的值不會剛好是整數，用 FormatDuration 會印出 6003.217ms。
+    /// </summary>
+    public static string FormatMeasured(TimeSpan t) =>
+        t >= TimeSpan.FromSeconds(1)
+            ? (Math.Floor(t.TotalSeconds * 10) / 10).ToString("0.#", CultureInfo.InvariantCulture) + "s"
+            : Math.Floor(t.TotalMilliseconds).ToString("0", CultureInfo.InvariantCulture) + "ms";
+
+    /// <summary>`wait … for` 的進度：「已成立 6.1s / 10s」（CLI trace、log 檔、GUI 共用，D-052）。</summary>
+    public static string FormatHeld(TimeSpan held, TimeSpan holdFor) =>
+        $"已成立 {FormatMeasured(held)} / {FormatDuration(holdFor)}";
+
+    /// <summary>LineWaiting 的進度文字；沒有 for 為 null。</summary>
+    public static string? HeldText(LineWaiting w) =>
+        w is { Held: { } held, HoldFor: { } holdFor } ? FormatHeld(held, holdFor) : null;
 }

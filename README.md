@@ -35,6 +35,8 @@ dotnet run --project src/ModScript.Cli -- run examples/showcase.mbs --sim   # �
 dotnet run --project src/ModScript.Cli -- run examples/ascii_strings.mbs --sim --trace   # :ascii 字串的讀寫、位元組順序與錯誤
 dotnet run --project src/ModScript.Cli -- run examples/reconnect_monitor.mbs --log   # 長時間監看：無窮迴圈 + 斷線自動重連（改成你的裝置位址）
 dotnet run --project src/ModScript.Cli -- run examples/multi_device.mbs --sim --trace --set meter.ir[0]=0x4348   # 多台裝置（connect … as）、共用 RS-485 匯流排、continue
+dotnet run --project src/ModScript.Cli -- run examples/subroutines.mbs --sim --trace   # 副程式：同一套流程對多台裝置各做一次、return 帶回量測值
+dotnet run --project src/ModScript.Cli -- run examples/production_test.mbs --sim --set tc2.ir[0]=0x7FFF   # 副程式案例：三台溫控器的出廠測試（拿掉 --set 就全部通過）
 ```
 
 ```

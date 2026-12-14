@@ -1,0 +1,63 @@
+// 副程式案例：產線出廠測試。同一套測試對三台溫控器各跑一次，
+// 每台的結果用 return 帶回（1 = 通過、0 = 不通過），最後把統計寫給測試站的 PLC。
+// 試跑：modscript run examples/production_test.mbs --sim --trace
+// 模擬第 2 台感測器斷線：再加上 --set tc2.ir[0]=0x7FFF
+connect tcp "127.0.0.1:502" timeout 1s as station
+connect rtu "COM4" baud 9600 unit 1 timeout 300ms as tc1
+connect rtu "COM4" baud 9600 unit 2 timeout 300ms as tc2
+connect rtu "COM4" baud 9600 unit 3 timeout 300ms as tc3
+
+// 溫控器的位址（溫度單位 0.1 °C）：
+//   hr[0] 設定值、hr[1] 上限警報、hr[2] 下限警報、coil[0] 輸出致能、ir[0] 量測值（0x7FFF = 感測器斷線）
+
+// 測一個設定點：寫入設定值與上下限警報（設定值 ±5.0 °C），一次讀回三個值比對
+sub check_point(dev, sp) {
+    dev.hr[0..2] = [sp, sp + 50, sp - 50]
+    let back = dev.hr[0..2]
+    expect back == [sp, sp + 50, sp - 50] else fail "設定 {sp} 讀回 {back}"
+}
+
+// 一台的完整測試。錯誤在副程式內自己攔下並回傳 0，不會中斷其他台的測試
+sub test_unit(dev, no) {
+    try {
+        expect dev.ir[0] != 0x7FFF else fail "感測器斷線"
+        dev.coil[0] = OFF               // 測試前先關輸出
+        check_point(dev, 250)           // 25.0 °C
+        check_point(dev, 600)
+        check_point(dev, 1200)
+        dev.coil[0] = ON
+        expect dev.coil[0] == ON else fail "輸出致能沒有作用"
+        dev.coil[0] = OFF
+    } catch check, fail {
+        log "第 {no} 台 不通過：{error_message}（L{error_line}）"
+        return 0
+    } catch comm {
+        log "第 {no} 台 沒有回應：{error_code}"
+        return 0
+    }
+    log "第 {no} 台 通過"
+    return 1
+}
+
+// 測一台並把結果寫到測試站 PLC 的 hr[10 + 編號]
+sub run_one(dev, no) {
+    let ok = test_unit(dev, no)
+    station.hr[10 + no] = ok
+    return ok
+}
+
+station.coil[0] = ON                    // 測試中燈號
+let a = run_one(tc1, 1)
+let b = run_one(tc2, 2)
+let c = run_one(tc3, 3)
+let pass = a + b + c
+station.hr[10] = pass
+log "通過 {pass} / 3"
+expect pass == 3 else fail "有 {3 - pass} 台不通過"
+
+finally {
+    station.coil[0] = OFF               // 不論結果都關掉測試中燈號
+    tc1.coil[0] = OFF
+    tc2.coil[0] = OFF
+    tc3.coil[0] = OFF
+}

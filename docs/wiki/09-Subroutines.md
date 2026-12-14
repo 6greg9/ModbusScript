@@ -96,4 +96,13 @@ check(0)
 
 完整的範例見 [examples/subroutines.mbs](../../examples/subroutines.mbs)。
 
+比較完整的案例是 [examples/production_test.mbs](../../examples/production_test.mbs)：產線出廠測試，同一套測試對三台溫控器各跑一次。
+- `check_point` 測一個設定點，`test_unit` 呼叫它三次，`run_one` 再呼叫 `test_unit` 並把結果寫給測試站的 PLC，共三層呼叫。
+- `test_unit` 用自己的 `try` / `catch` 攔下錯誤並 `return 0`，一台不通過不會中斷其他台；最後統計通過幾台。
+- 用模擬裝置試跑，加上 `--set tc2.ir[0]=0x7FFF` 可以看到第 2 台不通過時的輸出（含呼叫路徑）：
+
+```powershell
+modscript run examples/production_test.mbs --sim --set tc2.ir[0]=0x7FFF
+```
+
 [← 上一頁：多台裝置](08-Multiple-Devices.md) ｜ [目錄](Home.md)

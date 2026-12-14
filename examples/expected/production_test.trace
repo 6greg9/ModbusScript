@@ -1,0 +1,174 @@
+[t] L5   connect tcp "127.0.0.1:502" timeout 1s as station
+[t] L6   connect rtu "COM4" baud 9600 unit 1 timeout 300ms as tc1
+[t] L7   connect rtu "COM4" baud 9600 unit 2 timeout 300ms as tc2
+[t] L8   connect rtu "COM4" baud 9600 unit 3 timeout 300ms as tc3
+[t] L49  station.coil[0] = ON
+            TX [station] 00 01 00 00 00 06 01 05 00 00 FF 00
+            RX [station] 00 01 00 00 00 06 01 05 00 00 FF 00  (n ms)
+[t] L50  let a = run_one(tc1, 1)
+[t] L44    let ok = test_unit(dev, no)
+[t] L22      try {
+[t] L23      expect dev.ir[0] != 0x7FFF else fail "感測器斷線"
+            TX [tc1] 00 01 00 00 00 06 01 04 00 00 00 01
+            RX [tc1] 00 01 00 00 00 05 01 04 02 00 00  (n ms)
+[t] L24      dev.coil[0] = OFF
+            TX [tc1] 00 02 00 00 00 06 01 05 00 00 00 00
+            RX [tc1] 00 02 00 00 00 06 01 05 00 00 00 00  (n ms)
+[t] L25      check_point(dev, 250)
+[t] L15        dev.hr[0..2] = [sp, sp + 50, sp - 50]
+            TX [tc1] 00 03 00 00 00 0D 01 10 00 00 00 03 06 00 FA 01 2C 00 C8
+            RX [tc1] 00 03 00 00 00 06 01 10 00 00 00 03  (n ms)
+[t] L16        let back = dev.hr[0..2]
+            TX [tc1] 00 04 00 00 00 06 01 03 00 00 00 03
+            RX [tc1] 00 04 00 00 00 09 01 03 06 00 FA 01 2C 00 C8  (n ms)
+[t] L17        expect back == [sp, sp + 50, sp - 50] else fail "設定 {sp} 讀回 {back}"
+[t] L26      check_point(dev, 600)
+[t] L15        dev.hr[0..2] = [sp, sp + 50, sp - 50]
+            TX [tc1] 00 05 00 00 00 0D 01 10 00 00 00 03 06 02 58 02 8A 02 26
+            RX [tc1] 00 05 00 00 00 06 01 10 00 00 00 03  (n ms)
+[t] L16        let back = dev.hr[0..2]
+            TX [tc1] 00 06 00 00 00 06 01 03 00 00 00 03
+            RX [tc1] 00 06 00 00 00 09 01 03 06 02 58 02 8A 02 26  (n ms)
+[t] L17        expect back == [sp, sp + 50, sp - 50] else fail "設定 {sp} 讀回 {back}"
+[t] L27      check_point(dev, 1200)
+[t] L15        dev.hr[0..2] = [sp, sp + 50, sp - 50]
+            TX [tc1] 00 07 00 00 00 0D 01 10 00 00 00 03 06 04 B0 04 E2 04 7E
+            RX [tc1] 00 07 00 00 00 06 01 10 00 00 00 03  (n ms)
+[t] L16        let back = dev.hr[0..2]
+            TX [tc1] 00 08 00 00 00 06 01 03 00 00 00 03
+            RX [tc1] 00 08 00 00 00 09 01 03 06 04 B0 04 E2 04 7E  (n ms)
+[t] L17        expect back == [sp, sp + 50, sp - 50] else fail "設定 {sp} 讀回 {back}"
+[t] L28      dev.coil[0] = ON
+            TX [tc1] 00 09 00 00 00 06 01 05 00 00 FF 00
+            RX [tc1] 00 09 00 00 00 06 01 05 00 00 FF 00  (n ms)
+[t] L29      expect dev.coil[0] == ON else fail "輸出致能沒有作用"
+            TX [tc1] 00 0A 00 00 00 06 01 01 00 00 00 01
+            RX [tc1] 00 0A 00 00 00 04 01 01 01 01  (n ms)
+[t] L30      dev.coil[0] = OFF
+            TX [tc1] 00 0B 00 00 00 06 01 05 00 00 00 00
+            RX [tc1] 00 0B 00 00 00 06 01 05 00 00 00 00  (n ms)
+[t] L38      log "第 {no} 台 通過"
+            LOG 第 1 台 通過
+[t] L39      return 1
+[t] L45    station.hr[10 + no] = ok
+            TX [station] 00 02 00 00 00 06 01 06 00 0B 00 01
+            RX [station] 00 02 00 00 00 06 01 06 00 0B 00 01  (n ms)
+[t] L46    return ok
+[t] L51  let b = run_one(tc2, 2)
+[t] L44    let ok = test_unit(dev, no)
+[t] L22      try {
+[t] L23      expect dev.ir[0] != 0x7FFF else fail "感測器斷線"
+            TX [tc2] 00 0C 00 00 00 06 02 04 00 00 00 01
+            RX [tc2] 00 0C 00 00 00 05 02 04 02 00 00  (n ms)
+[t] L24      dev.coil[0] = OFF
+            TX [tc2] 00 0D 00 00 00 06 02 05 00 00 00 00
+            RX [tc2] 00 0D 00 00 00 06 02 05 00 00 00 00  (n ms)
+[t] L25      check_point(dev, 250)
+[t] L15        dev.hr[0..2] = [sp, sp + 50, sp - 50]
+            TX [tc2] 00 0E 00 00 00 0D 02 10 00 00 00 03 06 00 FA 01 2C 00 C8
+            RX [tc2] 00 0E 00 00 00 06 02 10 00 00 00 03  (n ms)
+[t] L16        let back = dev.hr[0..2]
+            TX [tc2] 00 0F 00 00 00 06 02 03 00 00 00 03
+            RX [tc2] 00 0F 00 00 00 09 02 03 06 00 FA 01 2C 00 C8  (n ms)
+[t] L17        expect back == [sp, sp + 50, sp - 50] else fail "設定 {sp} 讀回 {back}"
+[t] L26      check_point(dev, 600)
+[t] L15        dev.hr[0..2] = [sp, sp + 50, sp - 50]
+            TX [tc2] 00 10 00 00 00 0D 02 10 00 00 00 03 06 02 58 02 8A 02 26
+            RX [tc2] 00 10 00 00 00 06 02 10 00 00 00 03  (n ms)
+[t] L16        let back = dev.hr[0..2]
+            TX [tc2] 00 11 00 00 00 06 02 03 00 00 00 03
+            RX [tc2] 00 11 00 00 00 09 02 03 06 02 58 02 8A 02 26  (n ms)
+[t] L17        expect back == [sp, sp + 50, sp - 50] else fail "設定 {sp} 讀回 {back}"
+[t] L27      check_point(dev, 1200)
+[t] L15        dev.hr[0..2] = [sp, sp + 50, sp - 50]
+            TX [tc2] 00 12 00 00 00 0D 02 10 00 00 00 03 06 04 B0 04 E2 04 7E
+            RX [tc2] 00 12 00 00 00 06 02 10 00 00 00 03  (n ms)
+[t] L16        let back = dev.hr[0..2]
+            TX [tc2] 00 13 00 00 00 06 02 03 00 00 00 03
+            RX [tc2] 00 13 00 00 00 09 02 03 06 04 B0 04 E2 04 7E  (n ms)
+[t] L17        expect back == [sp, sp + 50, sp - 50] else fail "設定 {sp} 讀回 {back}"
+[t] L28      dev.coil[0] = ON
+            TX [tc2] 00 14 00 00 00 06 02 05 00 00 FF 00
+            RX [tc2] 00 14 00 00 00 06 02 05 00 00 FF 00  (n ms)
+[t] L29      expect dev.coil[0] == ON else fail "輸出致能沒有作用"
+            TX [tc2] 00 15 00 00 00 06 02 01 00 00 00 01
+            RX [tc2] 00 15 00 00 00 04 02 01 01 01  (n ms)
+[t] L30      dev.coil[0] = OFF
+            TX [tc2] 00 16 00 00 00 06 02 05 00 00 00 00
+            RX [tc2] 00 16 00 00 00 06 02 05 00 00 00 00  (n ms)
+[t] L38      log "第 {no} 台 通過"
+            LOG 第 2 台 通過
+[t] L39      return 1
+[t] L45    station.hr[10 + no] = ok
+            TX [station] 00 03 00 00 00 06 01 06 00 0C 00 01
+            RX [station] 00 03 00 00 00 06 01 06 00 0C 00 01  (n ms)
+[t] L46    return ok
+[t] L52  let c = run_one(tc3, 3)
+[t] L44    let ok = test_unit(dev, no)
+[t] L22      try {
+[t] L23      expect dev.ir[0] != 0x7FFF else fail "感測器斷線"
+            TX [tc3] 00 17 00 00 00 06 03 04 00 00 00 01
+            RX [tc3] 00 17 00 00 00 05 03 04 02 00 00  (n ms)
+[t] L24      dev.coil[0] = OFF
+            TX [tc3] 00 18 00 00 00 06 03 05 00 00 00 00
+            RX [tc3] 00 18 00 00 00 06 03 05 00 00 00 00  (n ms)
+[t] L25      check_point(dev, 250)
+[t] L15        dev.hr[0..2] = [sp, sp + 50, sp - 50]
+            TX [tc3] 00 19 00 00 00 0D 03 10 00 00 00 03 06 00 FA 01 2C 00 C8
+            RX [tc3] 00 19 00 00 00 06 03 10 00 00 00 03  (n ms)
+[t] L16        let back = dev.hr[0..2]
+            TX [tc3] 00 1A 00 00 00 06 03 03 00 00 00 03
+            RX [tc3] 00 1A 00 00 00 09 03 03 06 00 FA 01 2C 00 C8  (n ms)
+[t] L17        expect back == [sp, sp + 50, sp - 50] else fail "設定 {sp} 讀回 {back}"
+[t] L26      check_point(dev, 600)
+[t] L15        dev.hr[0..2] = [sp, sp + 50, sp - 50]
+            TX [tc3] 00 1B 00 00 00 0D 03 10 00 00 00 03 06 02 58 02 8A 02 26
+            RX [tc3] 00 1B 00 00 00 06 03 10 00 00 00 03  (n ms)
+[t] L16        let back = dev.hr[0..2]
+            TX [tc3] 00 1C 00 00 00 06 03 03 00 00 00 03
+            RX [tc3] 00 1C 00 00 00 09 03 03 06 02 58 02 8A 02 26  (n ms)
+[t] L17        expect back == [sp, sp + 50, sp - 50] else fail "設定 {sp} 讀回 {back}"
+[t] L27      check_point(dev, 1200)
+[t] L15        dev.hr[0..2] = [sp, sp + 50, sp - 50]
+            TX [tc3] 00 1D 00 00 00 0D 03 10 00 00 00 03 06 04 B0 04 E2 04 7E
+            RX [tc3] 00 1D 00 00 00 06 03 10 00 00 00 03  (n ms)
+[t] L16        let back = dev.hr[0..2]
+            TX [tc3] 00 1E 00 00 00 06 03 03 00 00 00 03
+            RX [tc3] 00 1E 00 00 00 09 03 03 06 04 B0 04 E2 04 7E  (n ms)
+[t] L17        expect back == [sp, sp + 50, sp - 50] else fail "設定 {sp} 讀回 {back}"
+[t] L28      dev.coil[0] = ON
+            TX [tc3] 00 1F 00 00 00 06 03 05 00 00 FF 00
+            RX [tc3] 00 1F 00 00 00 06 03 05 00 00 FF 00  (n ms)
+[t] L29      expect dev.coil[0] == ON else fail "輸出致能沒有作用"
+            TX [tc3] 00 20 00 00 00 06 03 01 00 00 00 01
+            RX [tc3] 00 20 00 00 00 04 03 01 01 01  (n ms)
+[t] L30      dev.coil[0] = OFF
+            TX [tc3] 00 21 00 00 00 06 03 05 00 00 00 00
+            RX [tc3] 00 21 00 00 00 06 03 05 00 00 00 00  (n ms)
+[t] L38      log "第 {no} 台 通過"
+            LOG 第 3 台 通過
+[t] L39      return 1
+[t] L45    station.hr[10 + no] = ok
+            TX [station] 00 04 00 00 00 06 01 06 00 0D 00 01
+            RX [station] 00 04 00 00 00 06 01 06 00 0D 00 01  (n ms)
+[t] L46    return ok
+[t] L53  let pass = a + b + c
+[t] L54  station.hr[10] = pass
+            TX [station] 00 05 00 00 00 06 01 06 00 0A 00 03
+            RX [station] 00 05 00 00 00 06 01 06 00 0A 00 03  (n ms)
+[t] L55  log "通過 {pass} / 3"
+            LOG 通過 3 / 3
+[t] L56  expect pass == 3 else fail "有 {3 - pass} 台不通過"
+[t] L59  station.coil[0] = OFF
+            TX [station] 00 06 00 00 00 06 01 05 00 00 00 00
+            RX [station] 00 06 00 00 00 06 01 05 00 00 00 00  (n ms)
+[t] L60  tc1.coil[0] = OFF
+            TX [tc1] 00 22 00 00 00 06 01 05 00 00 00 00
+            RX [tc1] 00 22 00 00 00 06 01 05 00 00 00 00  (n ms)
+[t] L61  tc2.coil[0] = OFF
+            TX [tc2] 00 23 00 00 00 06 02 05 00 00 00 00
+            RX [tc2] 00 23 00 00 00 06 02 05 00 00 00 00  (n ms)
+[t] L62  tc3.coil[0] = OFF
+            TX [tc3] 00 24 00 00 00 06 03 05 00 00 00 00
+            RX [tc3] 00 24 00 00 00 06 03 05 00 00 00 00  (n ms)
+exit 0

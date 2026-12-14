@@ -83,6 +83,9 @@ delay T                      expect cond [else fail "msg"]      fail "msg"
 log "text {expr}"            只接受字串字面值；值用插值
 if c { } else if c { } else { }     repeat n [as i] { }
 while c [timeout T] { }      loop { }      break      continue
+sub name(a, dev) { … }       副程式（最上層）；dev.hr[0] 使 dev 成為裝置參數
+name(x, plc)                 呼叫（單獨一行）      let r = name(x, plc)   取回 return 的值
+return [expr]                結束副程式；副程式看不到主程式的變數
 finally { }                  最後、只能一個；不可用 loop/while/無 timeout 的 wait
 ```
 
@@ -102,6 +105,8 @@ finally { }                  最後、只能一個；不可用 loop/while/無 ti
 | 在 `if`/迴圈內 `let` 新變數，區塊外使用 | 先在外層 `let`，區塊內再 `let` 同名即為重新指定 |
 | 迴圈內只有 `let`、`log` | 迴圈必須有 `delay`、`wait` 或位址讀寫（MS2002） |
 | `while true { }` | 用 `loop { }` |
+| `if f(x) > 0`、`hr[0] = f(x)` | 呼叫只能單獨一行或在 `let` 右邊：`let v = f(x)` 再用 `v`（MS1121） |
+| 副程式內用主程式的變數 | 副程式看不到主程式的變數；當參數傳進去 |
 | `hr[0].n`（n 是變數） | `(hr[0] >> n) & 1` |
 | `~x` 寫回暫存器 | `~x & 0xFFFF`（`~` 是 64 位元） |
 | 用 `hr[40001]` 表示手冊的 40001 | 40001 = `hr[0]`（或 `option addressing = one_based` 後 `hr[1]`） |
@@ -109,4 +114,4 @@ finally { }                  最後、只能一個；不可用 loop/while/無 ti
 
 ## 不支援
 
-自訂函式、import、goto / 標籤、自動重試 / 自動重連、平行存取多台裝置（多台裝置可以，但依序執行）、字串運算（串接、長度、子字串、與數字互轉；字串變數本身可以用）、陣列索引、格式字串（`{x:X4}`）。需要時告訴使用者，並用 `repeat`、多個 `let`、`wait` 等方式改寫；斷線後要繼續跑，用 `try` / `catch comm` + `delay` + `retry`，並把 `connect` 放在 `try` 開頭（見 language.md 第 8 節）。
+在運算式中呼叫副程式、遞迴、import、goto / 標籤、自動重試 / 自動重連、平行存取多台裝置（多台裝置可以，但依序執行）、字串運算（串接、長度、子字串、與數字互轉；字串變數本身可以用）、陣列索引、格式字串（`{x:X4}`）。需要時告訴使用者，並用 `repeat`、多個 `let`、`wait` 等方式改寫；斷線後要繼續跑，用 `try` / `catch comm` + `delay` + `retry`，並把 `connect` 放在 `try` 開頭（見 language.md 第 8 節）。

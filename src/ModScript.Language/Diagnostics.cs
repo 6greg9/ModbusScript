@@ -21,9 +21,23 @@ public readonly record struct SourceSpan(int StartLine, int StartCol, int EndLin
 
 public enum Severity { Error, Warning, Info }
 
+/// <summary>執行期錯誤的呼叫路徑中的一層（D-051）：呼叫的副程式名稱與呼叫那一行。</summary>
+public sealed record CallFrame(string Name, SourceSpan CallSite)
+{
+    /// <summary>呼叫路徑的文字，例如「第 18 行 start_inverter → 第 5 行 ramp」。</summary>
+    public static string Describe(IReadOnlyList<CallFrame> stack) =>
+        string.Join(" → ", stack.Select(f => $"第 {f.CallSite.StartLine} 行 {f.Name}"));
+}
+
 public record Diagnostic(Severity Severity, string Code, string Message, SourceSpan Span)
 {
     public bool IsError => Severity == Severity.Error;
+
+    /// <summary>
+    /// 執行期錯誤發生在副程式內時的呼叫路徑，由外到內（D-051）；主程式內的錯誤與靜態檢查為空。
+    /// 預設值是共用的空陣列，不影響 record 的相等比較。
+    /// </summary>
+    public IReadOnlyList<CallFrame> CallStack { get; init; } = Array.Empty<CallFrame>();
 
     public override string ToString()
     {
@@ -55,8 +69,15 @@ public static class DiagnosticCodes
     public const string InvalidDeviceName = "MS1117";
     public const string NoDefaultDevice = "MS1118";
     public const string LinkSettingsMismatch = "MS1119";
+    public const string InvalidSubName = "MS1120";
+    public const string CallNotAllowedHere = "MS1121";
+    public const string InvalidDeviceParam = "MS1122";
+    public const string InvalidReturn = "MS1123";
+    public const string RecursiveCall = "MS1124";
+    public const string InvalidInSub = "MS1125";
     public const string WhileTrue = "MS2001";
     public const string LoopWithoutBlocking = "MS2002";
     public const string UnusedVariable = "MS2003";
     public const string RetryWithoutDelay = "MS2004";
+    public const string UnusedSub = "MS2005";
 }

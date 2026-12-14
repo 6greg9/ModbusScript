@@ -3,7 +3,7 @@ using ModScript.Language.Ast;
 namespace ModScript.Language.Completion;
 
 /// <summary>候選的種類（GUI 以標籤區分）。</summary>
-public enum CompletionKind { Keyword, Variable, AddressSpace, Type, ErrorKind, Option, Constant, Device }
+public enum CompletionKind { Keyword, Variable, AddressSpace, Type, ErrorKind, Option, Constant, Device, Subroutine }
 
 /// <summary>一個候選：插入的文字、種類與說明。</summary>
 public sealed record CompletionItem(string Text, CompletionKind Kind, string Description);
@@ -40,6 +40,8 @@ public static class CompletionCatalog
         ["try"] = "攔截區塊內的執行期錯誤：try { } catch 類別 { }",
         ["catch"] = "處理 try 內的錯誤；可列類別（comm、check…），不寫類別就攔截全部（必須放最後）",
         ["retry"] = "回到所屬 try 的開頭重新執行（只能在 catch 內）",
+        ["sub"] = "定義副程式：sub 名稱(參數) { }，只能寫在檔案最上層；呼叫時寫 名稱(引數)",
+        ["return"] = "結束副程式回到呼叫端；return 值 帶回一個值（let x = f(…)）",
         ["finally"] = "不論完成、失敗或停止都會執行，用來把裝置恢復安全狀態；只能有一個，放在檔案最後",
         ["not"] = "邏輯反相：not a == b 是 not (a == b)",
         ["and"] = "邏輯且（短路求值）",
@@ -141,6 +143,9 @@ public static class CompletionCatalog
 
     /// <summary>裝置名稱候選的說明。</summary>
     public const string DeviceDescription = "裝置（connect … as），後面接 .coil / .di / .hr / .ir";
+
+    /// <summary>副程式名稱候選的說明。</summary>
+    public const string SubDescription = "副程式（sub），呼叫時寫 名稱(引數)";
 
     internal static CompletionItem Keyword(string text, CompletionKind kind = CompletionKind.Keyword) =>
         new(text, kind, Keywords[text]);

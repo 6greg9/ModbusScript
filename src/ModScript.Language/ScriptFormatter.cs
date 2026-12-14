@@ -22,7 +22,7 @@ public sealed record FormatResult(string? Text, IReadOnlyList<Diagnostic> Diagno
 /// ModScript formatter（D-043）。以 token 為單位逐行處理，不改變任何 token 的內容：
 /// - 依區塊深度縮排 4 格；以 <c>}</c> 開頭的行少一層。
 /// - token 之間的空白：二元運算子、<c>=</c>、關鍵字前後一個空格；<c>,</c> 後一個空格；
-///   <c>( ) [ ] .. . :</c> 內側不留空格；一元 <c>-</c> <c>~</c> 與運算元相連；<c>hr[</c> 相連。
+///   <c>( ) [ ] .. . :</c> 內側不留空格；一元 <c>-</c> <c>~</c> 與運算元相連；<c>hr[</c>、<c>name(</c> 相連。
 /// - 註解原樣保留；行尾註解盡量維持原本的欄位（放不下時與程式碼間隔 2 格）。
 /// - 去掉行尾空白；連續空行壓成一行；區塊開頭與結尾的空行、檔案開頭的空行移除；檔案以一個換行結束。
 /// - 字串（含插值內容）不變動。
@@ -176,6 +176,7 @@ public static class ScriptFormatter
         if (NoSpaceBefore.Contains(cur.Text)) return false;
         if (NoSpaceAfter.Contains(prev.Text)) return false;
         if (cur.Text == "[" && AddressSpaces.Contains(prev.Text)) return false;
+        if (cur.Text == "(" && prev.Type == ModScriptLexer.ID) return false;   // 副程式名稱與 ( 相連（D-051）
         return true;
     }
 }

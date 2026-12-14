@@ -218,6 +218,10 @@ PLC 手冊常寫 `40001`、`30001`、`10001`、`00001`。對應方式：
 | `continue` | 結束這一次迭代，進入最內層迴圈的下一次（`while` 重新判斷條件） |
 | `try { } catch [類別, ...] { } ...` | 攔截區塊內的執行期錯誤；見第 8 節 |
 | `retry` | 只能用在 `catch` 內：回到所屬 `try` 的開頭重新執行 |
+| `sub name(a, b) { }` | 定義副程式；只能寫在檔案最上層。見第 5 節「副程式」 |
+| `name(expr, ...)` | 呼叫副程式（單獨一行） |
+| `let x = name(expr, ...)` | 呼叫副程式並取得 `return` 的值 |
+| `return [expr]` | 只能用在副程式內：回到呼叫端，可以帶回一個值 |
 | `finally { }` | 只能有一個，必須在檔案**最後**；見第 7 節 |
 
 - 沒有 `as` 的 `connect` 是**預設裝置**：位址不加前綴（`hr[0]`）就是對它讀寫。再 `connect` 一次（沒有 `as`）會關掉前一條。
@@ -247,6 +251,66 @@ finally {
 - 同一個名稱再 `connect … as 名稱` 一次 → 那台裝置重新連線；共用的連線在沒有裝置使用後才關閉。
 - 一次只做一件事：陳述句依序執行，沒有平行存取。
 - `--trace`、log 檔與 GUI 封包面板會標出有名稱的裝置（`TX [plc] …`）。
+
+### 副程式
+
+同一段流程要做好幾次、或要對不同裝置各做一次時，寫成副程式（`sub`）。
+
+```mbs
+connect tcp "192.168.1.10" as plc
+connect rtu "COM3" baud 19200 unit 3 as inv1
+connect rtu "COM3" baud 19200 unit 5 as inv2
+
+sub start_inverter(dev, hz) {
+    dev.hr[0] = hz * 100
+    dev.coil[0] = ON
+    expect dev.coil[0] == ON else fail "變頻器沒有啟動"
+}
+
+sub average(dev, addr, n) {
+    let sum = 0
+    repeat n {
+        let sum = sum + dev.ir[addr]
+        delay 100ms
+    }
+    return sum / n
+}
+
+start_inverter(inv1, 15)
+start_inverter(inv2, 20)
+let kw = average(inv1, 10, 5)
+plc.hr[100] = kw
+
+finally {
+    inv1.coil[0] = OFF
+    inv2.coil[0] = OFF
+}
+```
+
+- **定義**：`sub` 只能寫在檔案最上層（不能放在區塊、`finally` 或另一個 `sub` 內），位置不限，可以先呼叫、檔案後面才定義；`finally` 仍然必須在最後。執行時跳過定義本身。
+- **呼叫只能出現在兩個地方**：單獨一行，或 `let x = f(...)` 的整個右邊（MS1121）。`if f(x) > 0`、`wait f(x)`、`hr[0] = f(x)`、`f(g(x))`、`return f(x)`、插值 `{f(x)}` 都不行，先 `let` 再用。
+- **範圍隔離**：本體只看得到參數和自己 `let` 的變數，**看不到主程式的變數**（MS1101）；要用的值當參數傳進去。引數是複製進去的，副程式改不到呼叫端的變數，結果用 `return` 帶回。
+- **裝置參數**：參數在本體內被當成前綴（`dev.hr[0]`）就是裝置參數，呼叫時要傳 `connect … as` 宣告的裝置名稱；把裝置參數當成值、或把裝置傳給一般參數都是 MS1122。預設裝置沒有名稱，不能當引數；本體內不加前綴的位址就是預設裝置。
+- **return**：`return` 結束副程式；`return 值` 帶回一個值。同一個 `sub` 的 `return` 要全部帶值或全部不帶值；沒有回傳值的副程式不能用在 `let` 右邊；主程式不能用 `return`（都是 MS1123）。有回傳值的副程式執行到結尾都沒有 `return` → MS3208。
+- **不可以**：遞迴（MS1124）；本體內 `connect`、`option`、`unit`（MS1125，會影響副程式外的狀態）；參數或副程式和裝置、變數同名（MS1120）；引數數量不符（MS1120）。
+- `break`、`continue`、`retry` 不能跨過副程式：本體內要有自己的迴圈 / `catch`（MS1107、MS1116）。
+- 錯誤照常往外傳，呼叫端的 `try` / `catch` 攔得到；`error_line` 是實際出錯的那一行（可能在副程式內）。錯誤訊息附上**呼叫路徑**（「呼叫路徑：第 18 行 start_inverter(inv1, 15)」）。
+- `finally` 呼叫的副程式也受 `finally` 的限制（不能有 `loop`、`while`、沒有 timeout 的 `wait`、`retry`；MS1111）。迴圈裡只有呼叫時，被呼叫的副程式裡有會阻塞的動作就算數（MS2002）。
+- 沒有被呼叫的副程式是 MS2005（警告）。
+- `--trace` 中，副程式內的行依呼叫深度縮排。GUI：F10 單步時呼叫那一行整個執行完才停，F11 進入副程式，Shift+F11 跳出。
+
+```mbs
+// expect: MS1121
+connect tcp "127.0.0.1"
+
+sub twice(x) {
+    return x * 2
+}
+
+if twice(hr[0]) > 10 {
+    log "大"
+}
+```
 
 ### 變數範圍
 
@@ -422,6 +486,6 @@ finally {
 
 ## 10. 不支援的功能
 
-使用者自訂函式、import、goto / 標籤（用 `retry` 或外層 `loop`）、自動重試或自動重連（用 `try` / `catch` + `retry` 自己寫）、平行存取多台裝置（陳述句一律依序執行）、`continue` / `break` 的標籤、格式字串、字串運算（串接、長度、子字串、取單一字元、與數字互轉、大小比較）、陣列索引 / 長度、FC22 mask write、Modbus slave 模式。需要這些時請告訴使用者目前做不到，並提出替代寫法（例如用 `repeat` 展開、用多個 `let`；要組合文字就用插值 `"{a}{b}"`）。
+在運算式中呼叫副程式（先 `let`）、遞迴、import / 多個檔案、goto / 標籤（用 `retry` 或外層 `loop`）、自動重試或自動重連（用 `try` / `catch` + `retry` 自己寫）、平行存取多台裝置（陳述句一律依序執行）、`continue` / `break` 的標籤、格式字串、字串運算（串接、長度、子字串、取單一字元、與數字互轉、大小比較）、陣列索引 / 長度、FC22 mask write、Modbus slave 模式。需要這些時請告訴使用者目前做不到，並提出替代寫法（例如用 `repeat` 展開、用多個 `let`；要組合文字就用插值 `"{a}{b}"`）。
 
 > 字串**可以**存進變數（`let name = "Pump-1"`、`let model = hr[0..4]:ascii`），也能重新指定與比對；不支援的是上面列的字串運算。

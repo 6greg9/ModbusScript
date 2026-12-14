@@ -8,6 +8,9 @@ namespace ModScript.Ui.Core.Services;
 /// <summary>執行器的整體狀態（給 UI 決定哪些命令可用）。</summary>
 public enum RunState { Idle, Running, Paused, Stopping }
 
+/// <summary>單步的方式（D-051）。沒有副程式時三者中的 Into 與 Over 相同。</summary>
+public enum StepKind { Into, Over, Out }
+
 /// <summary>連到真實裝置，或使用記憶體內的模擬裝置（FakeTransport）。</summary>
 public enum TransportMode { Device, Simulated }
 
@@ -46,7 +49,8 @@ public interface IScriptRunService : IDisposable
 
     RunStartResult Start(RunRequest request);
     void Resume();
-    void Step();
+    /// <summary>暫停中單步；預設 Step Into（D-051 的 Over / Out 見 <see cref="StepKind"/>）。</summary>
+    void Step(StepKind kind = StepKind.Into);
     void Pause();
     void Stop();
 

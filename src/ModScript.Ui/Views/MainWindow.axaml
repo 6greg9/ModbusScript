@@ -14,6 +14,8 @@
     <Window.KeyBindings>
         <KeyBinding Gesture="F5" Command="{Binding RunCommand}" />
         <KeyBinding Gesture="F10" Command="{Binding StepCommand}" />
+        <KeyBinding Gesture="F11" Command="{Binding StepIntoCommand}" />
+        <KeyBinding Gesture="Shift+F11" Command="{Binding StepOutCommand}" />
         <KeyBinding Gesture="F6" Command="{Binding PauseCommand}" />
         <KeyBinding Gesture="Shift+F5" Command="{Binding StopCommand}" />
         <KeyBinding Gesture="Ctrl+N" Command="{Binding NewCommand}" />
@@ -136,8 +138,14 @@
                     <Button x:Name="RunButton" Classes="toolButton run" Command="{Binding RunCommand}" ToolTip.Tip="執行 / 繼續（F5）">
                         <TextBlock Text="執行" FontWeight="SemiBold" />
                     </Button>
-                    <Button Classes="toolButton" Command="{Binding StepCommand}" ToolTip.Tip="單步（F10）">
+                    <Button Classes="toolButton" Command="{Binding StepCommand}" ToolTip.Tip="單步（F10）：呼叫副程式的那一行整個執行完才停">
                         <TextBlock Text="單步" />
+                    </Button>
+                    <Button Classes="toolButton" Command="{Binding StepIntoCommand}" ToolTip.Tip="進入（F11）：單步並進入副程式">
+                        <TextBlock Text="進入" />
+                    </Button>
+                    <Button Classes="toolButton" Command="{Binding StepOutCommand}" ToolTip.Tip="跳出（Shift+F11）：執行到目前的副程式結束">
+                        <TextBlock Text="跳出" />
                     </Button>
                     <Button Classes="toolButton" Command="{Binding PauseCommand}" ToolTip.Tip="暫停（F6）：目前這行完成後停下">
                         <TextBlock Text="暫停" />

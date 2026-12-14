@@ -1,0 +1,39 @@
+// 副程式：同一套流程對兩台變頻器各做一次，量測值用 return 帶回
+// 試跑：modscript run examples/subroutines.mbs --sim --trace
+connect tcp "127.0.0.1:502" timeout 1s as plc
+connect rtu "COM3" baud 19200 parity E unit 3 timeout 500ms as inv1
+connect rtu "COM3" baud 19200 parity E unit 5 timeout 500ms as inv2
+
+// 設定頻率後啟動，確認有收到命令；dev 當成前綴使用，所以是裝置參數
+sub start_inverter(dev, hz) {
+    dev.hr[0] = hz * 100                // 0.01 Hz
+    dev.coil[0] = ON
+    expect dev.coil[0] == ON else fail "變頻器沒有收到啟動命令"
+}
+
+// 連讀 n 次取平均，用 return 帶回
+sub average(dev, addr, n) {
+    let sum = 0
+    repeat n {
+        let sum = sum + dev.hr[addr]
+        delay 10ms
+    }
+    return sum / n
+}
+
+// 量測後寫到 PLC；裝置參數可以再傳給另一個副程式，全域的裝置（plc）也可以直接用
+sub report(dev, slot) {
+    let hz = average(dev, 0, 3)
+    plc.hr[100 + slot] = hz
+    log "第 {slot} 台：{hz / 100} Hz"
+}
+
+start_inverter(inv1, 15)
+start_inverter(inv2, 20)
+report(inv1, 0)
+report(inv2, 1)
+
+finally {
+    inv1.coil[0] = OFF                  // 不論成功或失敗都停機
+    inv2.coil[0] = OFF
+}

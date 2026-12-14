@@ -1,6 +1,6 @@
 grammar ModScript;
 
-// 與 SPEC.md 第 5 節相同，差異記錄於 docs/decisions.md（D-001、D-002、D-044、D-049、D-050）。
+// 與 SPEC.md 第 5 節相同，差異記錄於 docs/decisions.md（D-001、D-002、D-044、D-049、D-050、D-051）。
 
 // ================= parser =================
 script       : NL* (stmt (NL+ stmt)*)? NL* (finallyBlock NL*)? EOF ;
@@ -12,6 +12,7 @@ stmt         : connectStmt | unitStmt | optionStmt
              | waitStmt    | delayStmt | expectStmt | failStmt | logStmt
              | ifStmt      | repeatStmt | whileStmt | loopStmt | breakStmt | continueStmt
              | tryStmt     | retryStmt
+             | subDecl     | callStmt   | returnStmt
              ;
 
 // as：有名稱的裝置（D-049）
@@ -42,6 +43,12 @@ catchClause  : 'catch' (errorKind (',' errorKind)*)? block ;
 errorKind    : ID | 'fail' ;
 retryStmt    : 'retry' ;
 
+// 副程式（D-051）。sub 只能在最上層、return 的位置、呼叫的位置都由 Analyzer 檢查（MS1121、MS1123、MS1125）
+subDecl      : 'sub' name=ID '(' (ID (',' ID)*)? ')' block ;
+callStmt     : call ;
+returnStmt   : 'return' expr? ;
+call         : name=ID '(' (expr (',' expr)*)? ')' ;
+
 regRef       : (device=ID '.')? space=('coil' | 'di' | 'hr' | 'ir')    // 裝置前綴（D-049）
                '[' expr ('..' expr)? ']'
                ('.' INT)?
@@ -52,6 +59,7 @@ expr         : '(' expr ')'                                          # Paren
              | regRef                                                # Read
              | '[' expr (',' expr)* ']'                              # Array
              | literal                                               # Lit
+             | call                                                  # CallE
              | ID                                                    # Var
              | op=('-' | '~') expr                                   # Unary
              | expr op=('*' | '/' | '%') expr                        # Mul

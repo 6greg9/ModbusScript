@@ -1,6 +1,6 @@
 # 8. 多台裝置
 
-[← 上一頁：常見錯誤](07-Pitfalls.md) ｜ [目錄](Home.md)
+[← 上一頁：常見錯誤](07-Pitfalls.md) ｜ [目錄](Home.md) ｜ [下一頁：副程式 →](09-Subroutines.md)
 
 一支 script 可以同時連好幾台裝置，例如「PLC 下命令、電表讀功率、變頻器調頻率」。做法是在 `connect` 最後加上 `as 名稱`，之後的位址前面加上 `名稱.`：
 
@@ -85,4 +85,4 @@ modscript run pump.mbs --sim --trace --set plc.di[0]=ON --set meter.ir[0]=1200
 
 完整的範例見 [examples/multi_device.mbs](../../examples/multi_device.mbs)：PLC 走 TCP，電表與變頻器共用一條 RS-485 匯流排。
 
-[← 上一頁：常見錯誤](07-Pitfalls.md) ｜ [目錄](Home.md)
+[← 上一頁：常見錯誤](07-Pitfalls.md) ｜ [目錄](Home.md) ｜ [下一頁：副程式 →](09-Subroutines.md)

@@ -15,7 +15,12 @@ public sealed record FinallyResult(FinallyStatus Status, Diagnostic? Error, Time
 
 public abstract record ExecEvent(DateTimeOffset Time);
 public sealed record ScriptStarted(DateTimeOffset Time) : ExecEvent(Time);
-public sealed record LineEntered(DateTimeOffset Time, SourceSpan Span, IReadOnlyList<int> LoopIterations) : ExecEvent(Time);
+/// <summary>
+/// 進入一個陳述句。LoopIterations 只列同一層（同一個副程式本體或主程式）的迴圈，由外到內；
+/// CallStack 為呼叫路徑，由外到內，主程式為 null 或空（D-051）。
+/// </summary>
+public sealed record LineEntered(DateTimeOffset Time, SourceSpan Span, IReadOnlyList<int> LoopIterations,
+    IReadOnlyList<CallFrame>? CallStack = null) : ExecEvent(Time);
 public sealed record LineExited(DateTimeOffset Time, SourceSpan Span, LineResult Result) : ExecEvent(Time);
 public sealed record LineWaiting(DateTimeOffset Time, SourceSpan Span, int PollCount, string LastValue) : ExecEvent(Time);
 /// <summary>送出的封包。Device 為裝置名稱，預設裝置為 null（D-049）。</summary>
@@ -23,7 +28,9 @@ public sealed record FrameSent(DateTimeOffset Time, SourceSpan Span, byte[] Byte
 /// <summary>收到的封包。Device 為裝置名稱，預設裝置為 null（D-049）。</summary>
 public sealed record FrameReceived(DateTimeOffset Time, SourceSpan Span, byte[] Bytes, TimeSpan Elapsed, string? Device = null) : ExecEvent(Time);
 public sealed record LogEmitted(DateTimeOffset Time, SourceSpan Span, string Message) : ExecEvent(Time);
-public sealed record Paused(DateTimeOffset Time, SourceSpan Span, PauseReason Reason) : ExecEvent(Time);
+/// <summary>停在陳述句之前。CallStack 為呼叫路徑，由外到內，主程式為 null 或空（D-051）。</summary>
+public sealed record Paused(DateTimeOffset Time, SourceSpan Span, PauseReason Reason,
+    IReadOnlyList<CallFrame>? CallStack = null) : ExecEvent(Time);
 /// <summary>try 攔截到錯誤（D-044）。CatchSpan 為處理它的 catch 子句；Kind 為錯誤本身的類別。</summary>
 public sealed record ErrorCaught(DateTimeOffset Time, SourceSpan CatchSpan, ErrorKind Kind, Diagnostic Error) : ExecEvent(Time);
 /// <summary>catch 執行 retry，回到 try 開頭（Attempt 從 1 起算）。</summary>

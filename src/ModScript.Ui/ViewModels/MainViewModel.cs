@@ -6,6 +6,7 @@ using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using ModScript.Language;
 using ModScript.Runtime;
 using ModScript.Runtime.Logging;
 using ModScript.Ui.Core.Models;
@@ -90,7 +91,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         var state = this.WhenAnyValue(x => x.RunState);
         RunCommand = Reactive(ExecuteRun, state.Select(s => s is RunState.Idle or RunState.Paused));
-        StepCommand = Reactive(ExecuteStep, state.Select(s => s is RunState.Idle or RunState.Paused));
+        StepCommand = Reactive(() => ExecuteStep(StepKind.Over), state.Select(s => s is RunState.Idle or RunState.Paused));
+        StepIntoCommand = Reactive(() => ExecuteStep(StepKind.Into), state.Select(s => s is RunState.Idle or RunState.Paused));
+        StepOutCommand = Reactive(() => ExecuteStep(StepKind.Out), state.Select(s => s == RunState.Paused));
         PauseCommand = Reactive(_run.Pause, state.Select(s => s == RunState.Running));
         StopCommand = Reactive(_run.Stop, state.Select(s => s is RunState.Running or RunState.Paused));
 
@@ -146,7 +149,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public ProblemsViewModel Problems { get; }
 
     public ReactiveCommand<Unit, Unit> RunCommand { get; }
+    /// <summary>單步（F10）：Step Over，呼叫副程式的那一行整個執行完才停；沒有副程式時就是逐行（D-051）。</summary>
     public ReactiveCommand<Unit, Unit> StepCommand { get; }
+    /// <summary>進入（F11）：Step Into，會進入副程式。</summary>
+    public ReactiveCommand<Unit, Unit> StepIntoCommand { get; }
+    /// <summary>跳出（Shift+F11）：執行到目前的副程式結束。</summary>
+    public ReactiveCommand<Unit, Unit> StepOutCommand { get; }
     public ReactiveCommand<Unit, Unit> PauseCommand { get; }
     public ReactiveCommand<Unit, Unit> StopCommand { get; }
 
@@ -222,9 +230,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         else StartRun(startPaused: false);
     }
 
-    private void ExecuteStep()
+    private void ExecuteStep(StepKind kind)
     {
-        if (RunState == RunState.Paused) _run.Step();
+        if (RunState == RunState.Paused) _run.Step(kind);
         else StartRun(startPaused: true);
     }
 
@@ -342,7 +350,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     PauseReason.Step => "單步",
                     _ => "暫停",
                 };
-                StatusText = t.PausedLine is { } p ? $"停在 L{p}（{reason}）— F5 繼續、F10 單步" : "已暫停";
+                // 停在副程式內：附上呼叫路徑（D-051）
+                var where = t.PausedCallStack.Count == 0 ? "" : $"，在 {t.PausedCallStack[^1].Name} 內，呼叫路徑：{CallFrame.Describe(t.PausedCallStack)}";
+                var keys = t.PausedCallStack.Count == 0 ? "F5 繼續、F10 單步、F11 進入" : "F5 繼續、F10 單步、F11 進入、Shift+F11 跳出";
+                StatusText = t.PausedLine is { } p ? $"停在 L{p}（{reason}{where}）— {keys}" : "已暫停";
                 break;
             case RunState.Stopping:
                 StatusText = "停止中，執行 finally…";

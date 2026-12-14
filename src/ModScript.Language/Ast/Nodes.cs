@@ -149,6 +149,21 @@ public sealed record TryStmt(Block Body, IReadOnlyList<CatchClause> Catches, Sou
 
 public sealed record RetryStmt(SourceSpan Span) : Stmt(Span);
 
+/// <summary>副程式的一個參數。</summary>
+public sealed record SubParam(string Name, SourceSpan Span) : Node(Span);
+
+/// <summary>
+/// 副程式宣告（D-051）。只能在檔案最上層；執行時跳過宣告本身。
+/// Span 涵蓋整個本體（和其他複合陳述句相同），NameSpan 為名稱。
+/// </summary>
+public sealed record SubDecl(string Name, SourceSpan NameSpan, IReadOnlyList<SubParam> Params, Block Body, SourceSpan Span) : Stmt(Span);
+
+/// <summary>單獨一行的呼叫（D-051）。</summary>
+public sealed record CallStmt(CallExpr Call, SourceSpan Span) : Stmt(Span);
+
+/// <summary>return / return expr（D-051）。</summary>
+public sealed record ReturnStmt(Expr? Value, SourceSpan Span) : Stmt(Span);
+
 // ───────────────────────── 運算式 ─────────────────────────
 
 public abstract record Expr(SourceSpan Span) : Node(Span);
@@ -178,6 +193,11 @@ public sealed record RegRef(
 public sealed record ArrayExpr(IReadOnlyList<Expr> Items, SourceSpan Span) : Expr(Span);
 
 public sealed record VarExpr(string Name, SourceSpan Span) : Expr(Span);
+
+/// <summary>
+/// 呼叫副程式（D-051）。只能是 CallStmt 的內容或 LetStmt 的整個右邊；其他位置由 Analyzer 回報 MS1121。
+/// </summary>
+public sealed record CallExpr(string Name, SourceSpan NameSpan, IReadOnlyList<Expr> Args, SourceSpan Span) : Expr(Span);
 
 public sealed record UnaryExpr(UnaryOp Op, Expr Operand, SourceSpan Span) : Expr(Span);
 

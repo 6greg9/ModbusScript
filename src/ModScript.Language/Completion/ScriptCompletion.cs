@@ -35,7 +35,7 @@ public sealed record CompletionResult(int StartOffset, string Prefix, IReadOnlyL
 /// </summary>
 public static class ScriptCompletion
 {
-    private enum BlockKind { Other, If, Loop, Try, Catch, Finally }
+    private enum BlockKind { Other, If, Loop, Try, Catch, Finally, Sub }
 
     private sealed class Block(BlockKind kind)
     {
@@ -52,16 +52,26 @@ public static class ScriptCompletion
         public bool HasFinally { get; set; }
         /// <summary>檔案中以 connect … as 宣告的裝置（整個檔案共用，D-049）。</summary>
         public List<string> Devices { get; } = new();
+        /// <summary>檔案中的副程式名稱（D-051）。</summary>
+        public List<string> Subs { get; } = new();
 
-        public bool InLoop => Stack.Any(b => b.Kind == BlockKind.Loop);
-        public bool InCatch => Stack.Any(b => b.Kind == BlockKind.Catch);
+        /// <summary>目前這一層的區塊：在副程式內時從 sub 的區塊算起（迴圈、catch、變數不跨過副程式邊界，D-051）。</summary>
+        private IEnumerable<Block> Frame()
+        {
+            int i = Stack.FindLastIndex(b => b.Kind == BlockKind.Sub);
+            return i < 0 ? Stack : Stack.Skip(i);
+        }
+
+        public bool InLoop => Frame().Any(b => b.Kind == BlockKind.Loop);
+        public bool InCatch => Frame().Any(b => b.Kind == BlockKind.Catch);
         public bool InFinally => Stack.Any(b => b.Kind == BlockKind.Finally);
+        public bool InSub => Stack.Any(b => b.Kind == BlockKind.Sub);
         public bool AtTopLevel => Stack.Count == 1;
 
         public IEnumerable<string> VisibleVariables() =>
-            Stack.AsEnumerable().Reverse().SelectMany(b => b.Variables).Distinct();
+            Frame().Reverse().SelectMany(b => b.Variables).Distinct();
 
-        public bool IsDeclared(string name) => Stack.Any(b => b.Variables.Contains(name));
+        public bool IsDeclared(string name) => Frame().Any(b => b.Variables.Contains(name));
     }
 
     private static readonly string[] Spaces = ["coil", "di", "hr", "ir"];
@@ -224,6 +234,8 @@ public static class ScriptCompletion
                         block.UsedKinds.Add(kind.Text);
                 }
                 if (block.Kind == BlockKind.Try) block.UsedKinds = new HashSet<string>();
+                if (block.Kind == BlockKind.Sub)   // 參數是副程式最外層的變數
+                    block.Variables.AddRange(line.Skip(k + 1).TakeWhile(x => x.Text != "{").Where(x => x.Type == ModScriptLexer.ID).Skip(1).Select(x => x.Text));
                 if (pendingVar is not null) block.Variables.Add(pendingVar);
                 state.Stack.Add(block);
                 pendingVar = null;
@@ -232,7 +244,7 @@ public static class ScriptCompletion
         }
     }
 
-    /// <summary>connect … as 名稱（游標所在的第 <paramref name="cursorLine"/> 行除外）。</summary>
+    /// <summary>connect … as 名稱、sub 名稱（游標所在的第 <paramref name="cursorLine"/> 行除外）。</summary>
     private static void CollectDevices(List<IToken> all, int cursorLine, State state)
     {
         var line = new List<IToken>();
@@ -244,6 +256,9 @@ public static class ScriptCompletion
                 if (i >= 0 && i + 1 < line.Count && line[i + 1].Type == ModScriptLexer.ID && !state.Devices.Contains(line[i + 1].Text))
                     state.Devices.Add(line[i + 1].Text);
             }
+            if (line.Count > 1 && IsKeyword(line[0], "sub") && line[0].Line != cursorLine && line[1].Type == ModScriptLexer.ID
+                && !state.Subs.Contains(line[1].Text))
+                state.Subs.Add(line[1].Text);
             line.Clear();
         }
         foreach (var t in all)
@@ -261,6 +276,7 @@ public static class ScriptCompletion
         "try" => BlockKind.Try,
         "catch" => BlockKind.Catch,
         "finally" => BlockKind.Finally,
+        "sub" => BlockKind.Sub,
         _ => BlockKind.Other,
     };
 
@@ -323,9 +339,12 @@ public static class ScriptCompletion
 
             case "let":
                 int eq = rest.FindIndex(t => t.Text == "=");
-                return eq < 0 ? (null, false) : WithTypes(Expression(rest.Skip(eq + 1).ToList(), state, []), rest);
+                if (eq < 0) return (null, false);
+                if (eq == rest.Count - 1 && Expression([], state, []) is { } exprItems)   // let x = ▌：也可以是呼叫（D-051）
+                    return (exprItems.Concat(SubItems(state)).ToList(), false);
+                return WithTypes(Expression(rest.Skip(eq + 1).ToList(), state, []), rest);
 
-            case "unit" or "delay" or "if":
+            case "unit" or "delay" or "if" or "return":
                 return WithTypes(Expression(rest.Skip(1).ToList(), state, []), rest);
 
             case "wait":
@@ -344,9 +363,16 @@ public static class ScriptCompletion
                 var exprTokens = assign < 0 ? rest : rest.Skip(assign + 1).ToList();
                 if (assign < 0 && EndsOperand(last)) return (null, false);   // hr[0]▌ 後面只能接 = 或 :
                 return WithTypes(Expression(exprTokens, state, []), rest);
+
+            case var _ when first.Type == ModScriptLexer.ID && rest.Count >= 2 && rest[1].Text == "(":
+                // 呼叫的引數（D-051）
+                return WithTypes(Expression(rest.Skip(1).ToList(), state, []), rest);
         }
         return (null, false);
     }
+
+    private static IEnumerable<CompletionItem> SubItems(State state) =>
+        state.Subs.Select(s => new CompletionItem(s, CompletionKind.Subroutine, CompletionCatalog.SubDescription));
 
     /// <summary>位址後的 :（hr[0]:▌）一律給型別，並自動跳出。</summary>
     private static (IReadOnlyList<CompletionItem>? Items, bool Trigger) WithTypes(IReadOnlyList<CompletionItem>? items, List<IToken> tokens)
@@ -470,15 +496,20 @@ public static class ScriptCompletion
 
     private static IReadOnlyList<CompletionItem> StatementStart(State state)
     {
-        var words = new List<string> { "connect", "unit", "option", "let", "wait", "delay", "expect", "fail", "log", "if", "repeat" };
+        var words = new List<string>();
+        if (!state.InSub) words.AddRange(["connect", "unit", "option"]);   // 副程式內不可使用（MS1125）
+        words.AddRange(["let", "wait", "delay", "expect", "fail", "log", "if", "repeat"]);
         if (!state.InFinally) words.AddRange(["while", "loop"]);       // MS1111
         if (state.InLoop) words.AddRange(["break", "continue"]);
         words.Add("try");
         if (state.InCatch && !state.InFinally) words.Add("retry");
+        if (state.InSub) words.Add("return");
+        if (state.AtTopLevel) words.Add("sub");
         if (state.AtTopLevel && !state.HasFinally) words.Add("finally");
         var items = words.Select(w => CompletionCatalog.Keyword(w)).ToList();
         items.AddRange(new[] { "coil", "hr" }.Select(s => CompletionCatalog.Keyword(s, CompletionKind.AddressSpace)));   // 可寫入的空間
         items.AddRange(state.Devices.Select(d => new CompletionItem(d, CompletionKind.Device, CompletionCatalog.DeviceDescription)));
+        items.AddRange(SubItems(state));
         return items;
     }
 }

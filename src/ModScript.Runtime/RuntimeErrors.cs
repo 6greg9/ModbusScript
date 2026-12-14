@@ -21,6 +21,7 @@ public static class RuntimeCodes
     public const string ReadOnlySpace = "MS3205";
     public const string UndefinedVariable = "MS3206";
     public const string LinkSettingsMismatch = "MS3207";
+    public const string MissingReturnValue = "MS3208";
     public const string FinallyTimeout = "MS3301";
     public const string Internal = "MS3999";
 
@@ -35,7 +36,7 @@ public static class RuntimeCodes
         ModbusException => ErrorKind.Modbus,
         ModbusTimeout or ConnectionError or NotConnected => ErrorKind.Comm,
         TypeError or ValueOutOfRange or ArithmeticError or AddressError or ReadOnlySpace or UndefinedVariable
-            or LinkSettingsMismatch => ErrorKind.Script,
+            or LinkSettingsMismatch or MissingReturnValue => ErrorKind.Script,
         Internal => ErrorKind.Internal,
         _ => null,
     };
@@ -50,7 +51,8 @@ public sealed record ModbusDiagnostic(
 /// <summary>讓 script 以 Failed 結束的錯誤。</summary>
 public sealed class ScriptFailureException(Diagnostic diagnostic) : Exception(diagnostic.Message)
 {
-    public Diagnostic Diagnostic { get; } = diagnostic;
+    /// <summary>錯誤內容。離開副程式時 Interpreter 會補上呼叫路徑（D-051）。</summary>
+    public Diagnostic Diagnostic { get; internal set; } = diagnostic;
 
     /// <summary>發生錯誤的 Modbus 交易所屬的裝置名稱（catch 的 error_device，D-049）；預設裝置或與裝置無關時為 null。</summary>
     public string? Device { get; init; }

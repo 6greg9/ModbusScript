@@ -85,7 +85,7 @@ public sealed class OutputLog
         }
     }
 
-    public static string Describe(Diagnostic? d) => d is null ? "" : $"{d.Code} {d.Message}";
+    public static string Describe(Diagnostic? d) => d is null ? "" : $"{d.Code} {d.Message}{ModScript.Runtime.Logging.RunLogFormatter.CallPathSuffix(d)}";
 
     /// <summary>匯出用的文字：每筆一行（時間、行號、訊息），CRLF。</summary>
     public string ToText()

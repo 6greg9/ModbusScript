@@ -28,6 +28,7 @@ finally {
 | [6. 完整範例](06-Examples.md) | 從需求到 script 的實際寫法 |
 | [7. 常見錯誤](07-Pitfalls.md) | 新手最常踩的坑與診斷代碼 |
 | [8. 多台裝置](08-Multiple-Devices.md) | `connect … as 名稱`、`plc.hr[0]`、共用一條 RTU 匯流排 |
+| [9. 副程式](09-Subroutines.md) | `sub`、`return`、把裝置當參數、單步進入 / 跳出 |
 
 ## 三個一定要記得的觀念
 

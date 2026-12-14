@@ -30,8 +30,9 @@ public sealed class Interpreter
     /// <summary>
     /// 陳述句結束後的流程。Retry 由 catch 內的 retry 產生，一路往外傳到所屬的 try（D-044）；
     /// Continue 往外傳到最內層的迴圈，進入下一次迭代（D-050）。
+    /// Return 往外傳到副程式的呼叫，值放在 _returnValue（D-051）。
     /// </summary>
-    private enum Flow { Normal, Break, Continue, Retry }
+    private enum Flow { Normal, Break, Continue, Retry, Return }
 
     /// <summary>一條開著的連線。端點相同的裝置共用同一條（D-049）。</summary>
     private sealed class Link(string key, ConnectOptions options, IModbusTransport transport)
@@ -91,7 +92,14 @@ public sealed class Interpreter
     private readonly ITransportFactory _factory;
     private readonly ExecutionControl _control;
     private readonly InterpreterOptions _options;
-    private readonly List<int> _iterations = new();
+    private readonly SubTable _subs;
+    /// <summary>目前這一層（主程式或副程式本體）的迴圈圈數，由外到內。呼叫副程式時換成新的一份（D-051）。</summary>
+    private List<int> _iterations = new();
+    /// <summary>呼叫路徑，由外到內（D-051）。</summary>
+    private readonly List<CallFrame> _callStack = new();
+    /// <summary>目前副程式的裝置參數 → 呼叫時傳入的裝置名稱（D-051）。主程式為空。</summary>
+    private Dictionary<string, string> _deviceAlias = new();
+    private Value? _returnValue;
     private readonly Stopwatch _clock = new();
     private int _started;
 
@@ -115,6 +123,7 @@ public sealed class Interpreter
         _factory = factory;
         _control = control ?? new ExecutionControl();
         _options = options ?? new InterpreterOptions();
+        _subs = SubTable.Build(script);
         Events = new ExecEventQueue(_options.EventCapacity);
         _control.Emit = Emit;
     }
@@ -211,6 +220,7 @@ public sealed class Interpreter
     {
         foreach (var s in stmts)
         {
+            if (s is SubDecl) continue;   // 宣告本身不執行（D-051）
             var flow = await ExecStmt(s, scope, ct).ConfigureAwait(false);
             if (flow != Flow.Normal) return flow;
         }
@@ -219,9 +229,10 @@ public sealed class Interpreter
 
     private async ValueTask<Flow> ExecStmt(Stmt s, Scope scope, CancellationToken ct)
     {
-        await _control.BeforeStatementAsync(s.Span, ct).ConfigureAwait(false);
+        var callStack = _callStack.Count == 0 ? null : _callStack.ToArray();
+        await _control.BeforeStatementAsync(s.Span, callStack, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
-        Emit(new LineEntered(Now, s.Span, _iterations.ToArray()));
+        Emit(new LineEntered(Now, s.Span, _iterations.ToArray(), callStack));
         _frameSpan = s.Span;
         try
         {
@@ -231,6 +242,9 @@ public sealed class Interpreter
         }
         catch (ScriptFailureException f)
         {
+            // 錯誤發生在副程式內：補上呼叫路徑（最內層的陳述句先攔到，那時的路徑最完整）
+            if (callStack is not null && f.Diagnostic.CallStack.Count == 0)
+                f.Diagnostic = f.Diagnostic with { CallStack = callStack };
             // MS3103 之後連線已不能用，立即關閉；共用這條連線的裝置在重新 connect 前的讀寫一律 MS3104（D-044、D-049）
             if (f.Diagnostic.Code == RuntimeCodes.ConnectionError && f.Link is Link link) await CloseLink(link).ConfigureAwait(false);
             Emit(new LineExited(Now, s.Span, LineResult.Failed));
@@ -269,9 +283,22 @@ public sealed class Interpreter
                 await Write(w.Target, v, scope, ctx, ct);
                 return Flow.Normal;
             }
+            case LetStmt { Value: CallExpr call } l:
+            {
+                var v = await Invoke(call, scope, new EvalContext(l.Span), ct)
+                    ?? throw ScriptFailureException.At(call.Span, RuntimeCodes.MissingReturnValue, $"副程式 '{call.Name}' 沒有回傳值");
+                scope.Set(l.Name, v);
+                return Flow.Normal;
+            }
             case LetStmt l:
                 scope.Set(l.Name, await Eval(l.Value, scope, new EvalContext(l.Span), ct));
                 return Flow.Normal;
+            case CallStmt c:
+                await Invoke(c.Call, scope, new EvalContext(c.Span), ct);   // 回傳值丟掉
+                return Flow.Normal;
+            case ReturnStmt r:
+                _returnValue = r.Value is null ? null : await Eval(r.Value, scope, new EvalContext(r.Span), ct);
+                return Flow.Return;
             case WaitStmt w: await Wait(w, scope, ct); return Flow.Normal;
             case DelayStmt d:
             {
@@ -317,6 +344,60 @@ public sealed class Interpreter
         }
         throw new InvalidOperationException($"未處理的陳述句 {s.GetType().Name}");
     }
+
+    // ───────────── 副程式（D-051） ─────────────
+
+    /// <summary>
+    /// 呼叫副程式：引數在呼叫那一行求值一次（同一個讀取快取），本體在新的範圍執行，看不到呼叫端的變數。
+    /// 回傳 return 的值；沒有帶值的 return 或沒有回傳值的副程式回傳 null。
+    /// </summary>
+    private async ValueTask<Value?> Invoke(CallExpr call, Scope scope, EvalContext ctx, CancellationToken ct)
+    {
+        if (_subs.Find(call.Name) is not { } sub || call.Args.Count != sub.Params.Count)
+            throw ScriptFailureException.At(call.Span, RuntimeCodes.Internal, $"無法呼叫副程式 '{call.Name}'（靜態檢查應該已經擋下）");
+
+        var frame = new Scope(null);
+        var alias = new Dictionary<string, string>();
+        for (int i = 0; i < sub.Params.Count; i++)
+        {
+            var name = sub.Params[i].Name;
+            if (_subs.IsDeviceParam(sub, i))
+            {
+                if (call.Args[i] is not VarExpr v)
+                    throw ScriptFailureException.At(call.Args[i].Span, RuntimeCodes.Internal, $"參數 {name} 必須傳入裝置名稱");
+                alias[name] = _deviceAlias.GetValueOrDefault(v.Name, v.Name);
+            }
+            else frame.Declare(name, await Eval(call.Args[i], scope, ctx, ct));
+        }
+
+        var (savedAlias, savedIterations) = (_deviceAlias, _iterations);
+        (_deviceAlias, _iterations) = (alias, new List<int>());
+        _callStack.Add(new CallFrame(sub.Name, ctx.Span));
+        Flow flow;
+        Value? result;
+        try
+        {
+            flow = await ExecBlock(sub.Body, frame, ct).ConfigureAwait(false);
+            result = _returnValue;
+            _returnValue = null;
+        }
+        finally
+        {
+            _callStack.RemoveAt(_callStack.Count - 1);
+            (_deviceAlias, _iterations) = (savedAlias, savedIterations);
+            _frameSpan = ctx.Span;
+        }
+
+        if (flow != Flow.Return) result = null;
+        if (result is null && SubTable.ReturnsValue(sub))
+            throw ScriptFailureException.At(call.Span, RuntimeCodes.MissingReturnValue,
+                $"副程式 '{sub.Name}' 執行到結尾都沒有 return 值");
+        return result;
+    }
+
+    /// <summary>位址實際所屬的裝置：副程式的裝置參數換成呼叫時傳入的裝置（D-051）。</summary>
+    private string? DeviceOf(RegRef r) =>
+        r.Device is { } d && _deviceAlias.TryGetValue(d, out var real) ? real : r.Device;
 
     private async ValueTask Fail(FailStmt? f, Scope scope, SourceSpan span, string code, string defaultMessage, CancellationToken ct)
     {
@@ -556,7 +637,7 @@ public sealed class Interpreter
                 if (r.IndexName is { } name) loopScope.Declare(name, new IntValue(i));
                 var flow = await ExecBlock(r.Body, loopScope, ct);
                 if (flow == Flow.Break) break;
-                if (flow == Flow.Retry) return flow;
+                if (flow is Flow.Retry or Flow.Return) return flow;
                 await IterationGuard(start, ct);
             }
         }
@@ -582,7 +663,7 @@ public sealed class Interpreter
                 _iterations[^1] = i;
                 var flow = await ExecBlock(w.Body, scope, ct);
                 if (flow == Flow.Break) break;
-                if (flow == Flow.Retry) return flow;
+                if (flow is Flow.Retry or Flow.Return) return flow;
                 await IterationGuard(start, ct);
             }
         }
@@ -601,7 +682,7 @@ public sealed class Interpreter
                 _iterations[^1] = i;
                 var flow = await ExecBlock(l.Body, scope, ct);
                 if (flow == Flow.Break) break;
-                if (flow == Flow.Retry) return flow;
+                if (flow is Flow.Retry or Flow.Return) return flow;
                 await IterationGuard(start, ct);
             }
         }
@@ -698,6 +779,8 @@ public sealed class Interpreter
                 return Operations.Binary(b.Op, l, r, b.Span);
             }
             case RegRef r: return await Read(r, scope, ctx, ct);
+            case CallExpr c:
+                throw ScriptFailureException.At(c.Span, RuntimeCodes.Internal, "呼叫副程式只能單獨一行或寫在 let 的右邊（靜態檢查應該已經擋下）");
         }
         throw new InvalidOperationException($"未處理的運算式 {e.GetType().Name}");
     }
@@ -769,7 +852,8 @@ public sealed class Interpreter
     private async ValueTask<Value> Read(RegRef r, Scope scope, EvalContext ctx, CancellationToken ct)
     {
         var a = await Resolve(r, scope, ctx, ct, isWrite: false);
-        var key = new ReadKey(r.Device ?? "", UnitOf(r.Device), r.Space, a.Start, a.Count, r.EffectiveType);
+        var device = DeviceOf(r);
+        var key = new ReadKey(device ?? "", UnitOf(device), r.Space, a.Start, a.Count, r.EffectiveType);
         if (!ctx.Cache.TryGetValue(key, out var raw))
         {
             raw = r.Space switch
@@ -802,10 +886,10 @@ public sealed class Interpreter
     }
 
     private ScriptFailureException ShortResponse(RegRef r) =>
-        new(new Diagnostic(Severity.Error, RuntimeCodes.ConnectionError, $"回應的資料長度不足{DeviceSuffix(r.Device)}", r.Span))
+        new(new Diagnostic(Severity.Error, RuntimeCodes.ConnectionError, $"回應的資料長度不足{DeviceSuffix(DeviceOf(r))}", r.Span))
         {
-            Device = r.Device,
-            Link = _devices.TryGetValue(r.Device ?? "", out var d) ? d.Link : null,
+            Device = DeviceOf(r),
+            Link = _devices.TryGetValue(DeviceOf(r) ?? "", out var d) ? d.Link : null,
         };
 
     // ───────────── 寫入 ─────────────
@@ -902,7 +986,7 @@ public sealed class Interpreter
         Func<IModbusTransport, byte, CancellationToken, Task<T>> op, CancellationToken ct)
     {
         var span = r.Span;
-        var device = r.Device;
+        var device = DeviceOf(r);
         if (!_devices.TryGetValue(device ?? "", out var d) || d.Link.Closed)
             throw new ScriptFailureException(new Diagnostic(Severity.Error, RuntimeCodes.NotConnected,
                 device is null ? "尚未連線（請先執行 connect）" : $"裝置 {device} 尚未連線（請先執行 connect … as {device}）", span))

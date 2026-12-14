@@ -35,6 +35,8 @@ public sealed class Analyzer
         public bool Used;
         public StaticType Type;
         public bool ReadOnly;
+        /// <summary>副程式的裝置參數（D-051）：只能當前綴或傳給另一個副程式的裝置參數。</summary>
+        public bool IsDevice;
     }
 
     private readonly List<Diagnostic> _diags = new();
@@ -50,6 +52,10 @@ public sealed class Analyzer
     private int _loopDepth;
     private int _catchDepth;
     private bool _inFinally;
+    private SubTable _subs = null!;
+    /// <summary>正在檢查本體的副程式；主程式與 finally 為 null（D-051）。</summary>
+    private SubDecl? _currentSub;
+    private readonly Dictionary<SubDecl, bool> _subBlocking = new();
 
     public static IReadOnlyList<Diagnostic> Analyze(ScriptNode script)
     {
@@ -60,6 +66,7 @@ public sealed class Analyzer
 
     private void Run(ScriptNode script)
     {
+        _subs = SubTable.Build(script);
         var all = AllStatements(script).ToList();
         var connects = all.OfType<ConnectStmt>().ToList();
         foreach (var c in connects)
@@ -73,9 +80,11 @@ public sealed class Analyzer
             else if (s is RepeatStmt { IndexName: { } idx }) _allVariables.Add(idx);
         }
         CheckSharedLinks(connects);
+        CheckSubDecls(script, all);
 
         PushScope();
-        foreach (var s in script.Body) CheckStmt(s);
+        foreach (var s in script.Body)
+            if (s is not SubDecl) CheckStmt(s);   // 最上層的 sub 在下面另外檢查本體
         if (script.Finally is { } f)
         {
             _inFinally = true;
@@ -83,6 +92,9 @@ public sealed class Analyzer
             _inFinally = false;
         }
         PopScope();
+
+        foreach (var sub in _subs.Subs.Values) CheckSubBody(sub);
+        CheckFinallyCalls(script);
     }
 
     // ───────────── helpers ─────────────
@@ -144,23 +156,36 @@ public sealed class Analyzer
     {
         switch (s)
         {
-            case ConnectStmt c: Connect(c); break;
+            case ConnectStmt c:
+                NotInSub("connect", c.Span);
+                Connect(c);
+                break;
             case UnitStmt u:
+                NotInSub("unit", u.Span);
                 CheckExpr(u.Value);
                 if (!_hasDefaultConnect && _declaredDevices.Count > 0)
                     Error(DiagnosticCodes.NoDefaultDevice,
                         "unit 只作用在預設裝置（沒有 as 的 connect），但這個檔案的 connect 都有名稱；有名稱的裝置請在 connect 寫 unit", u.Span);
                 break;
-            case OptionStmt o: Option(o); break;
+            case OptionStmt o:
+                NotInSub("option", o.Span);
+                Option(o);
+                break;
             case WriteStmt w:
                 CheckExpr(w.Value);
                 CheckRegRef(w.Target, isWrite: true);
                 break;
             case LetStmt l:
-                CheckExpr(l.Value);
+                if (l.Value is CallExpr call) CheckCall(call, needValue: true);
+                else CheckExpr(l.Value);
                 if (Lookup(l.Name) is { ReadOnly: true })
                 {
                     Error(DiagnosticCodes.AssignToErrorVariable, $"{l.Name} 是 catch 內的唯讀錯誤變數，不能指定", l.NameSpan);
+                    break;
+                }
+                if (Lookup(l.Name) is { IsDevice: true })
+                {
+                    Error(DiagnosticCodes.InvalidDeviceParam, $"'{l.Name}' 是裝置參數，不能用 let 指定", l.NameSpan);
                     break;
                 }
                 Declare(l.Name, l.NameSpan, TypeOf(l.Value));
@@ -238,6 +263,189 @@ public sealed class Analyzer
                 else if (_inFinally)
                     Error(DiagnosticCodes.InvalidInFinally, "finally 內不可使用 retry", r.Span);
                 break;
+            case SubDecl d:
+                // 最上層的 sub 不會走到這裡（Run 另外處理）
+                Error(DiagnosticCodes.InvalidInSub, "sub 只能寫在檔案最上層，不能放在區塊、finally 或其他 sub 內", d.NameSpan);
+                break;
+            case CallStmt c: CheckCall(c.Call, needValue: false); break;
+            case ReturnStmt r:
+                if (_currentSub is null)
+                    Error(DiagnosticCodes.InvalidReturn,
+                        "return 只能用在副程式（sub）內；要提早結束 script 用 fail，或把主流程包進迴圈用 break", r.Span);
+                if (r.Value is { } rv) CheckExpr(rv);
+                break;
+        }
+    }
+
+    // ───────────── 副程式（D-051） ─────────────
+
+    private void NotInSub(string what, SourceSpan span)
+    {
+        if (_currentSub is not null)
+            Error(DiagnosticCodes.InvalidInSub,
+                $"副程式內不可使用 {what}（會影響副程式外的狀態）；請寫在主程式", span);
+    }
+
+    /// <summary>名稱、參數、遞迴、沒有被呼叫的 sub。</summary>
+    private void CheckSubDecls(ScriptNode script, List<Stmt> all)
+    {
+        var seen = new Dictionary<string, SubDecl>();
+        foreach (var s in script.Body.OfType<SubDecl>())
+        {
+            if (!seen.TryAdd(s.Name, s))
+                Error(DiagnosticCodes.InvalidSubName, $"副程式 '{s.Name}' 重複定義（第 {seen[s.Name].Span.StartLine} 行已經定義）", s.NameSpan);
+            else if (_declaredDevices.Contains(s.Name))
+                Error(DiagnosticCodes.InvalidSubName, $"副程式 '{s.Name}' 和裝置同名；副程式、裝置與變數共用同一個命名空間", s.NameSpan);
+            else if (_allVariables.Contains(s.Name))
+                Error(DiagnosticCodes.InvalidSubName, $"副程式 '{s.Name}' 和變數同名；副程式、裝置與變數共用同一個命名空間", s.NameSpan);
+            else if (ErrorVariables.Any(v => v.Name == s.Name))
+                Error(DiagnosticCodes.InvalidSubName, $"'{s.Name}' 是 catch 的錯誤變數，不能當副程式名稱", s.NameSpan);
+
+            var names = new HashSet<string>();
+            foreach (var p in s.Params)
+            {
+                if (!names.Add(p.Name))
+                    Error(DiagnosticCodes.InvalidSubName, $"參數 '{p.Name}' 重複", p.Span);
+                else if (_declaredDevices.Contains(p.Name))
+                    Error(DiagnosticCodes.InvalidSubName, $"參數 '{p.Name}' 和裝置同名；請換一個名稱（例如 dev）", p.Span);
+                else if (_subs.Find(p.Name) is not null)
+                    Error(DiagnosticCodes.InvalidSubName, $"參數 '{p.Name}' 和副程式同名", p.Span);
+                else if (ErrorVariables.Any(v => v.Name == p.Name))
+                    Error(DiagnosticCodes.InvalidSubName, $"'{p.Name}' 是 catch 的錯誤變數，不能當參數名稱", p.Span);
+            }
+        }
+
+        foreach (var sub in _subs.Subs.Values)
+        {
+            foreach (var call in _subs.CallsIn(sub))
+            {
+                if (_subs.Find(call.Name) is not { } callee) continue;
+                if (callee == sub)
+                    Error(DiagnosticCodes.RecursiveCall, $"副程式 '{sub.Name}' 呼叫自己；不允許遞迴", call.Span);
+                else if (_subs.Reachable(callee).Contains(sub))
+                    Error(DiagnosticCodes.RecursiveCall, $"遞迴呼叫：'{callee.Name}' 會再呼叫回 '{sub.Name}'；不允許遞迴", call.Span);
+            }
+        }
+
+        var called = all.SelectMany(SubTable.ExprsOf).SelectMany(SubTable.Descendants).OfType<CallExpr>()
+            .Select(c => c.Name).ToHashSet();
+        foreach (var sub in _subs.Subs.Values.Where(s => !called.Contains(s.Name)))
+            Warn(DiagnosticCodes.UnusedSub, $"副程式 '{sub.Name}' 沒有被呼叫", sub.NameSpan);
+    }
+
+    private void CheckSubBody(SubDecl sub)
+    {
+        var saved = (_loopDepth, _catchDepth, _inFinally, Scopes: _scopes.ToList());
+        (_loopDepth, _catchDepth, _inFinally) = (0, 0, false);
+        _scopes.Clear();
+        _currentSub = sub;
+
+        // 本體看不到主程式的變數：參數是最外層的區域變數
+        PushScope();
+        for (int i = 0; i < sub.Params.Count; i++)
+        {
+            var p = sub.Params[i];
+            if (_scopes[^1].ContainsKey(p.Name)) continue;
+            var device = _subs.IsDeviceParam(sub, i);
+            _scopes[^1][p.Name] = new VarInfo { Name = p.Name, DeclSpan = p.Span, Type = StaticType.Unknown, Used = device, IsDevice = device };
+        }
+        BlockScoped(sub.Body);
+        PopScope();
+
+        var returns = SubTable.Returns(sub.Body.Statements).ToList();
+        if (returns.Any(r => r.Value is not null))
+            foreach (var r in returns.Where(r => r.Value is null))
+                Error(DiagnosticCodes.InvalidReturn, $"副程式 '{sub.Name}' 的其他 return 有帶值，這個 return 也必須帶值", r.Span);
+
+        _currentSub = null;
+        _scopes.Clear();
+        _scopes.AddRange(saved.Scopes);
+        (_loopDepth, _catchDepth, _inFinally) = (saved._loopDepth, saved._catchDepth, saved._inFinally);
+    }
+
+    /// <summary>呼叫：副程式存在、引數數量、裝置引數、需要回傳值時有沒有回傳值。</summary>
+    private void CheckCall(CallExpr call, bool needValue)
+    {
+        if (_subs.Find(call.Name) is not { } sub)
+        {
+            Error(DiagnosticCodes.InvalidSubName,
+                Lookup(call.Name) is not null || _allVariables.Contains(call.Name)
+                    ? $"'{call.Name}' 是變數，不是副程式"
+                    : $"未定義的副程式 '{call.Name}'（用 sub {call.Name}(…) {{ }} 定義）",
+                call.NameSpan);
+            foreach (var a in call.Args)
+                if (!(a is VarExpr v && IsDeviceName(v.Name))) CheckExpr(a);
+            return;
+        }
+
+        if (call.Args.Count != sub.Params.Count)
+            Error(DiagnosticCodes.InvalidSubName,
+                $"副程式 '{sub.Name}' 需要 {sub.Params.Count} 個引數，這裡有 {call.Args.Count} 個", call.Span);
+
+        for (int i = 0; i < call.Args.Count; i++)
+        {
+            var arg = call.Args[i];
+            if (i < sub.Params.Count && _subs.IsDeviceParam(sub, i))
+                CheckDeviceArg(arg, sub.Params[i].Name);
+            else if (arg is VarExpr v && IsDeviceName(v.Name))
+                Error(DiagnosticCodes.InvalidDeviceParam,
+                    i < sub.Params.Count
+                        ? $"'{v.Name}' 是裝置，不能傳給一般參數 '{sub.Params[i].Name}'（副程式內把參數當成前綴 {sub.Params[i].Name}.hr[…] 使用，才是裝置參數）"
+                        : $"'{v.Name}' 是裝置，不能當成值使用",
+                    v.Span);
+            else CheckExpr(arg);
+        }
+
+        if (needValue && !SubTable.ReturnsValue(sub))
+            Error(DiagnosticCodes.InvalidReturn, $"副程式 '{sub.Name}' 沒有回傳值（沒有 return 值），不能用在 let 的右邊", call.Span);
+    }
+
+    /// <summary>名稱在這裡代表裝置：connect … as 宣告的裝置，或目前副程式的裝置參數。</summary>
+    private bool IsDeviceName(string name) => Lookup(name) switch
+    {
+        { IsDevice: true } => true,
+        null => _declaredDevices.Contains(name),
+        _ => false,
+    };
+
+    private void CheckDeviceArg(Expr arg, string param)
+    {
+        if (arg is VarExpr v && IsDeviceName(v.Name))
+        {
+            if (_currentSub is null && Lookup(v.Name) is null && !_connected.Contains(v.Name))
+                Error(DiagnosticCodes.ModbusBeforeConnect, $"裝置 {v.Name} 出現在 connect … as {v.Name} 之前", v.Span);
+            return;
+        }
+        Error(DiagnosticCodes.InvalidDeviceParam,
+            $"參數 '{param}' 是裝置參數（副程式內當成前綴 {param}.hr[…] 使用），這裡必須傳入 connect … as 宣告的裝置名稱", arg.Span);
+    }
+
+    /// <summary>MS1111 間接適用：finally 呼叫的副程式（含間接呼叫）也受 finally 的限制。</summary>
+    private void CheckFinallyCalls(ScriptNode script)
+    {
+        if (script.Finally is not { } fin) return;
+        var reported = new HashSet<Stmt>();
+        var calls = SubTable.Walk(fin.Body.Statements).SelectMany(SubTable.ExprsOf).SelectMany(SubTable.Descendants).OfType<CallExpr>();
+        foreach (var call in calls)
+        {
+            if (_subs.Find(call.Name) is not { } sub) continue;
+            foreach (var s in _subs.Reachable(sub).Append(sub).Distinct())
+            {
+                foreach (var stmt in SubTable.Walk(s.Body.Statements))
+                {
+                    var what = stmt switch
+                    {
+                        LoopStmt => "loop",
+                        WhileStmt => "while",
+                        WaitStmt { Timeout: null } => "沒有 timeout 的 wait",
+                        RetryStmt => "retry",
+                        _ => null,
+                    };
+                    if (what is not null && reported.Add(stmt))
+                        Error(DiagnosticCodes.InvalidInFinally,
+                            $"副程式 '{s.Name}' 由 finally（第 {call.Span.StartLine} 行）呼叫，裡面不可使用 {what}", stmt.Span);
+                }
+            }
         }
     }
 
@@ -358,24 +566,16 @@ public sealed class Analyzer
 
     // ───────────── 多台裝置（D-049） ─────────────
 
-    /// <summary>整個檔案的陳述句（含巢狀區塊與 finally），依原始碼順序。</summary>
+    /// <summary>整個檔案的陳述句（含巢狀區塊、finally 與副程式本體），依原始碼順序。</summary>
     private static IEnumerable<Stmt> AllStatements(ScriptNode script)
     {
         IEnumerable<Stmt> Walk(IEnumerable<Stmt> stmts)
         {
-            foreach (var s in stmts)
+            foreach (var s in SubTable.Walk(stmts))
             {
                 yield return s;
-                var children = s switch
-                {
-                    IfStmt i => i.Branches.SelectMany(b => b.Body.Statements).Concat(i.Else?.Statements ?? []),
-                    RepeatStmt r => r.Body.Statements,
-                    WhileStmt w => w.Body.Statements,
-                    LoopStmt l => l.Body.Statements,
-                    TryStmt t => t.Body.Statements.Concat(t.Catches.SelectMany(c => c.Body.Statements)),
-                    _ => [],
-                };
-                foreach (var c in Walk(children)) yield return c;
+                if (s is SubDecl d)
+                    foreach (var c in Walk(d.Body.Statements)) yield return c;
             }
         }
         return Walk(script.Body.Concat(script.Finally?.Body.Statements ?? []));
@@ -485,8 +685,19 @@ public sealed class Analyzer
             case RegRef r: CheckRegRef(r, isWrite: false); break;
             case ArrayExpr a: foreach (var i in a.Items) CheckExpr(i); break;
             case VarExpr v:
-                if (Lookup(v.Name) is { } info) info.Used = true;
+                if (Lookup(v.Name) is { IsDevice: true })
+                    Error(DiagnosticCodes.InvalidDeviceParam,
+                        $"'{v.Name}' 是裝置參數，只能當成前綴（{v.Name}.hr[…]）或傳給另一個副程式的裝置參數", v.Span);
+                else if (Lookup(v.Name) is { } info) info.Used = true;
+                else if (_currentSub is not null && _allVariables.Contains(v.Name))
+                    Error(DiagnosticCodes.UndeclaredVariable,
+                        $"變數 '{v.Name}' 尚未宣告；副程式看不到主程式的變數，請用參數傳進來", v.Span);
                 else Error(DiagnosticCodes.UndeclaredVariable, $"變數 '{v.Name}' 尚未宣告（用 let 宣告）", v.Span);
+                break;
+            case CallExpr c:
+                Error(DiagnosticCodes.CallNotAllowedHere,
+                    "呼叫副程式只能單獨寫成一行，或寫在 let 的右邊（let x = f(…)）；要在條件裡用，先 let 再判斷", c.Span);
+                CheckCall(c, needValue: false);
                 break;
             case UnaryExpr u: CheckExpr(u.Operand); break;
             case BinaryExpr b: CheckExpr(b.Left); CheckExpr(b.Right); break;
@@ -503,7 +714,11 @@ public sealed class Analyzer
 
         var kw = r.Space.Keyword();
         var op = isWrite ? "寫入" : "讀取";
-        if (r.Device is { } dev)
+        if (r.Device is { } devParam && Lookup(devParam) is { IsDevice: true })
+        {
+            // 副程式的裝置參數（D-051）：呼叫時才綁定
+        }
+        else if (r.Device is { } dev)
         {
             if (!_declaredDevices.Contains(dev))
                 Error(DiagnosticCodes.InvalidDeviceName,
@@ -511,13 +726,13 @@ public sealed class Analyzer
                         ? $"'{dev}' 是變數，不是裝置（裝置用 connect … as {dev} 宣告）"
                         : $"未定義的裝置 '{dev}'（用 connect … as {dev} 宣告）",
                     r.DeviceSpan ?? r.Span);
-            else if (!_connected.Contains(dev))
+            else if (_currentSub is null && !_connected.Contains(dev))   // 副程式內的呼叫時機靜態判斷不了，執行期是 MS3104
                 Error(DiagnosticCodes.ModbusBeforeConnect, $"{r.Display} 的 Modbus {op}出現在 connect … as {dev} 之前", r.Span);
         }
         else if (!_hasDefaultConnect && _declaredDevices.Count > 0)
             Error(DiagnosticCodes.NoDefaultDevice,
                 $"{kw}[...] 沒有裝置前綴，但這個檔案的 connect 都有名稱，沒有預設裝置（請寫成 {_declaredDevices.Order().First()}.{kw}[...]）", r.Span);
-        else if (!_connected.Contains(""))
+        else if (_currentSub is null && !_connected.Contains(""))
             Error(DiagnosticCodes.ModbusBeforeConnect, $"{kw}[...] 的 Modbus {op}出現在第一個 connect 之前", r.Span);
         if (isWrite && r.Space.IsReadOnly())
             Error(DiagnosticCodes.WriteToReadOnly, $"{kw} 是唯讀空間，不能寫入", r.Span);
@@ -591,11 +806,13 @@ public sealed class Analyzer
             $"{kind} 迴圈內沒有任何會阻塞的陳述句（delay、wait 或 Modbus 讀寫），會造成忙碌迴圈", loopSpan);
     }
 
-    private static bool IsBlocking(Stmt s) => s switch
+    private bool IsBlocking(Stmt s) => s switch
     {
         DelayStmt or WaitStmt or WriteStmt or ConnectStmt => true,
         UnitStmt u => ContainsRead(u.Value),
-        LetStmt l => ContainsRead(l.Value),
+        LetStmt l => ContainsRead(l.Value) || (l.Value is CallExpr c && CallBlocks(c)),
+        CallStmt c => ContainsRead(c.Call) || CallBlocks(c.Call),
+        ReturnStmt r => r.Value is { } rv && ContainsRead(rv),
         ExpectStmt e => ContainsRead(e.Condition),
         LogStmt l => ContainsRead(l.Message),
         FailStmt f => f.Message is { } m && ContainsRead(m),
@@ -608,9 +825,19 @@ public sealed class Analyzer
         _ => false,
     };
 
+    /// <summary>呼叫的副程式（含間接呼叫）本體內有沒有會阻塞的陳述句（D-051）。未定義的副程式視為會阻塞，避免重複報錯。</summary>
+    private bool CallBlocks(CallExpr call)
+    {
+        if (_subs.Find(call.Name) is not { } sub) return true;
+        if (_subBlocking.TryGetValue(sub, out var known)) return known;
+        _subBlocking[sub] = false;   // 遞迴（MS1124）時不無限展開
+        return _subBlocking[sub] = sub.Body.Statements.Any(IsBlocking);
+    }
+
     private static bool ContainsRead(Expr e) => e switch
     {
         RegRef => true,
+        CallExpr c => c.Args.Any(ContainsRead),
         ArrayExpr a => a.Items.Any(ContainsRead),
         UnaryExpr u => ContainsRead(u.Operand),
         BinaryExpr b => ContainsRead(b.Left) || ContainsRead(b.Right),

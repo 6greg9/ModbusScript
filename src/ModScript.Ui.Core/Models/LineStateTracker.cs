@@ -1,3 +1,4 @@
+using ModScript.Language;
 using ModScript.Language.Ast;
 using ModScript.Runtime;
 
@@ -31,6 +32,9 @@ public sealed class LineStateTracker
     public int? PausedLine { get; private set; }
     public PauseReason? PauseReason { get; private set; }
 
+    /// <summary>停在副程式內時的呼叫路徑（由外到內）；主程式為空（D-051）。</summary>
+    public IReadOnlyList<CallFrame> PausedCallStack { get; private set; } = [];
+
     /// <summary>沒有任何要顯示的執行結果（行狀態、迴圈圈數、wait 資訊、目前 / 暫停位置）。</summary>
     public bool IsEmpty => _status.Count == 0 && _loopCounts.Count == 0 && _waits.Count == 0 && _retryCounts.Count == 0
                            && CurrentLine is null && PausedLine is null;
@@ -45,6 +49,7 @@ public sealed class LineStateTracker
         CurrentLine = null;
         PausedLine = null;
         PauseReason = null;
+        PausedCallStack = [];
         if (script is not null)
         {
             Walk(script.Body, []);
@@ -70,6 +75,9 @@ public sealed class LineStateTracker
                 case TryStmt t:
                     Walk(t.Body.Statements, chain);
                     foreach (var c in t.Catches) Walk(c.Body.Statements, chain);
+                    break;
+                case SubDecl d:   // 副程式本體的 LoopIterations 從本體自己的迴圈算起（D-051）
+                    Walk(d.Body.Statements, []);
                     break;
             }
         }
@@ -108,6 +116,7 @@ public sealed class LineStateTracker
                 CurrentLine = line;
                 PausedLine = null;
                 PauseReason = null;
+                PausedCallStack = [];
                 if (_loopChain.TryGetValue(line, out var chain))
                 {
                     var n = Math.Min(chain.Length, l.LoopIterations.Count);
@@ -130,12 +139,14 @@ public sealed class LineStateTracker
             case Paused p:
                 PausedLine = p.Span.StartLine;
                 PauseReason = p.Reason;
+                PausedCallStack = p.CallStack ?? [];
                 CurrentLine = p.Span.StartLine;
                 break;
             case ScriptFinished:
                 CurrentLine = null;
                 PausedLine = null;
                 PauseReason = null;
+                PausedCallStack = [];
                 // 跑完只留下需要注意的行：失敗（紅）與停止（灰）。完成的綠色、迴圈圈數、wait 資訊都清掉（D-033）
                 foreach (var line in _status.Where(kv => kv.Value is not (LineStatus.Failed or LineStatus.Stopped)).Select(kv => kv.Key).ToList())
                     _status.Remove(line);

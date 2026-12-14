@@ -1,0 +1,74 @@
+[t] L3   connect tcp "127.0.0.1:502" timeout 1s as plc
+[t] L4   connect rtu "COM3" baud 19200 parity E unit 3 timeout 500ms as inv1
+[t] L5   connect rtu "COM3" baud 19200 parity E unit 5 timeout 500ms as inv2
+[t] L31  start_inverter(inv1, 15)
+[t] L9     dev.hr[0] = hz * 100
+            TX [inv1] 00 01 00 00 00 06 03 06 00 00 05 DC
+            RX [inv1] 00 01 00 00 00 06 03 06 00 00 05 DC  (n ms)
+[t] L10    dev.coil[0] = ON
+            TX [inv1] 00 02 00 00 00 06 03 05 00 00 FF 00
+            RX [inv1] 00 02 00 00 00 06 03 05 00 00 FF 00  (n ms)
+[t] L11    expect dev.coil[0] == ON else fail "變頻器沒有收到啟動命令"
+            TX [inv1] 00 03 00 00 00 06 03 01 00 00 00 01
+            RX [inv1] 00 03 00 00 00 04 03 01 01 01  (n ms)
+[t] L32  start_inverter(inv2, 20)
+[t] L9     dev.hr[0] = hz * 100
+            TX [inv2] 00 04 00 00 00 06 05 06 00 00 07 D0
+            RX [inv2] 00 04 00 00 00 06 05 06 00 00 07 D0  (n ms)
+[t] L10    dev.coil[0] = ON
+            TX [inv2] 00 05 00 00 00 06 05 05 00 00 FF 00
+            RX [inv2] 00 05 00 00 00 06 05 05 00 00 FF 00  (n ms)
+[t] L11    expect dev.coil[0] == ON else fail "變頻器沒有收到啟動命令"
+            TX [inv2] 00 06 00 00 00 06 05 01 00 00 00 01
+            RX [inv2] 00 06 00 00 00 04 05 01 01 01  (n ms)
+[t] L33  report(inv1, 0)
+[t] L26    let hz = average(dev, 0, 3)
+[t] L16      let sum = 0
+[t] L17      repeat n {
+[t] L18      let sum = sum + dev.hr[addr]
+            TX [inv1] 00 07 00 00 00 06 03 03 00 00 00 01
+            RX [inv1] 00 07 00 00 00 05 03 03 02 05 DC  (n ms)
+[t] L19      delay 10ms
+[t] L18      let sum = sum + dev.hr[addr]
+            TX [inv1] 00 08 00 00 00 06 03 03 00 00 00 01
+            RX [inv1] 00 08 00 00 00 05 03 03 02 05 DC  (n ms)
+[t] L19      delay 10ms
+[t] L18      let sum = sum + dev.hr[addr]
+            TX [inv1] 00 09 00 00 00 06 03 03 00 00 00 01
+            RX [inv1] 00 09 00 00 00 05 03 03 02 05 DC  (n ms)
+[t] L19      delay 10ms
+[t] L21      return sum / n
+[t] L27    plc.hr[100 + slot] = hz
+            TX [plc] 00 01 00 00 00 06 01 06 00 64 05 DC
+            RX [plc] 00 01 00 00 00 06 01 06 00 64 05 DC  (n ms)
+[t] L28    log "第 {slot} 台：{hz / 100} Hz"
+            LOG 第 0 台：15 Hz
+[t] L34  report(inv2, 1)
+[t] L26    let hz = average(dev, 0, 3)
+[t] L16      let sum = 0
+[t] L17      repeat n {
+[t] L18      let sum = sum + dev.hr[addr]
+            TX [inv2] 00 0A 00 00 00 06 05 03 00 00 00 01
+            RX [inv2] 00 0A 00 00 00 05 05 03 02 07 D0  (n ms)
+[t] L19      delay 10ms
+[t] L18      let sum = sum + dev.hr[addr]
+            TX [inv2] 00 0B 00 00 00 06 05 03 00 00 00 01
+            RX [inv2] 00 0B 00 00 00 05 05 03 02 07 D0  (n ms)
+[t] L19      delay 10ms
+[t] L18      let sum = sum + dev.hr[addr]
+            TX [inv2] 00 0C 00 00 00 06 05 03 00 00 00 01
+            RX [inv2] 00 0C 00 00 00 05 05 03 02 07 D0  (n ms)
+[t] L19      delay 10ms
+[t] L21      return sum / n
+[t] L27    plc.hr[100 + slot] = hz
+            TX [plc] 00 02 00 00 00 06 01 06 00 65 07 D0
+            RX [plc] 00 02 00 00 00 06 01 06 00 65 07 D0  (n ms)
+[t] L28    log "第 {slot} 台：{hz / 100} Hz"
+            LOG 第 1 台：20 Hz
+[t] L37  inv1.coil[0] = OFF
+            TX [inv1] 00 0D 00 00 00 06 03 05 00 00 00 00
+            RX [inv1] 00 0D 00 00 00 06 03 05 00 00 00 00  (n ms)
+[t] L38  inv2.coil[0] = OFF
+            TX [inv2] 00 0E 00 00 00 06 05 05 00 00 00 00
+            RX [inv2] 00 0E 00 00 00 06 05 05 00 00 00 00  (n ms)
+exit 0

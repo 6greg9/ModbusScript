@@ -138,12 +138,17 @@ public sealed class ScriptRunService : IScriptRunService
         }
     }
 
-    public void Step()
+    public void Step(StepKind kind = StepKind.Into)
     {
         lock (_gate)
         {
             if (_control is null) return;
-            _control.Step();
+            switch (kind)
+            {
+                case StepKind.Over: _control.StepOver(); break;
+                case StepKind.Out: _control.StepOut(); break;
+                default: _control.Step(); break;
+            }
             if (State == RunState.Paused) _state.OnNext(RunState.Running);
         }
     }

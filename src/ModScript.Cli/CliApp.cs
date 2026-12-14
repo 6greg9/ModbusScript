@@ -257,6 +257,14 @@ public sealed class CliApp(TextWriter stdout, TextWriter stderr)
         var width = d.Span.EndLine == d.Span.StartLine ? Math.Max(1, d.Span.EndCol - d.Span.StartCol) : Math.Max(1, line.Length - start);
         var pad = new string(line.Take(start).Select(c => c == '\t' ? '\t' : ' ').ToArray());
         stderr.WriteLine($"    {pad}{new string('^', Math.Min(width, Math.Max(1, line.Length - start)))}");
+        // 錯誤發生在副程式內：由外到內列出呼叫那一行（D-051）
+        foreach (var f in d.CallStack)
+        {
+            var callLine = f.CallSite.StartLine >= 1 && f.CallSite.StartLine <= lines.Length
+                ? TracePrinter.StripComment(lines[f.CallSite.StartLine - 1]).Trim()
+                : f.Name;
+            stderr.WriteLine($"    呼叫路徑：第 {f.CallSite.StartLine} 行 {callLine}");
+        }
     }
 
     private static void PrintUsage(TextWriter w)
@@ -294,6 +302,8 @@ public sealed class TracePrinter(TextWriter output, string[] sourceLines, bool t
     private const string Indent = "            ";
     private DateTimeOffset? _start;
     private int _lastLine;
+    /// <summary>每一行最近一次執行時的呼叫深度；副程式本體內的行依深度縮排（D-051）。</summary>
+    private readonly Dictionary<int, int> _lineDepth = new();
 
     public void Print(ExecEvent e)
     {
@@ -301,6 +311,7 @@ public sealed class TracePrinter(TextWriter output, string[] sourceLines, bool t
         switch (e)
         {
             case LineEntered l when trace:
+                _lineDepth[l.Span.StartLine] = l.CallStack?.Count ?? 0;
                 Header(e.Time, l.Span.StartLine);
                 break;
             case FrameSent f when trace:
@@ -337,7 +348,8 @@ public sealed class TracePrinter(TextWriter output, string[] sourceLines, bool t
 
     private void Header(DateTimeOffset time, int line)
     {
-        output.WriteLine($"{Stamp(time)} {$"L{line}",-4} {SourceText(line)}");
+        var indent = new string(' ', 2 * _lineDepth.GetValueOrDefault(line));
+        output.WriteLine($"{Stamp(time)} {$"L{line}",-4} {indent}{SourceText(line)}");
         _lastLine = line;
     }
 

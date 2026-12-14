@@ -29,7 +29,7 @@ public class CompletionTests
     {
         var t = Texts(C + "▌");
         Assert.Equal(new[] { "connect", "unit", "option", "let", "wait", "delay", "expect", "fail", "log", "if", "repeat",
-            "while", "loop", "try", "finally", "coil", "hr" }, t);
+            "while", "loop", "try", "sub", "finally", "coil", "hr" }, t);
     }
 
     [Theory]
@@ -290,7 +290,7 @@ public class CompletionTests
             C + "if true {\n    log \"a\"\n} ▌", C + "if true {\n    log \"a\"\n} else ▌", C + "try {\n    hr[0] = 1\n} ▌",
             "connect ▌", "connect tcp \"h\" ▌", C + "let a = hr[0]:▌", C + "if ▌", C + "if hr[0] > 1 ▌",
             C + "wait hr[0] == 1 ▌", C + "wait hr[0] == 1 else ▌", C + "repeat 3 ▌", C + "option ▌",
-            "connect rtu \"COM3\" ▌",
+            "connect rtu \"COM3\" ▌", C + "sub f() {\n    ▌",
         ];
         var offered = probes.SelectMany(Texts).ToHashSet();
         foreach (var k in CompletionCatalog.Keywords.Keys)

@@ -791,3 +791,208 @@ loop {
 影響：`continue` 成為保留字，既有 script 用它當變數名稱會變成語法錯誤。自動完成只在迴圈內列出（和 `break` 相同）；語法高亮加上 `continue`。
 
 測試：`MultiDeviceLanguageTests`（語法、MS1107、自動完成）、`MultiDeviceTests`（`repeat`、`while`、`try` / `catch` 內的 `continue`）。
+
+## 副程式
+
+**D-051 副程式：`sub` / `return`**
+SPEC 第 1 節把「使用者自訂函式、模組 import」列在 MVP 不做的範圍。D-049 加入多台裝置後，「同一段流程對不同裝置各做一次」只能複製貼上（裝置名稱不是值，不能放進變數），這是需要副程式最主要的理由。另外兩個用途：同一段「設定 → 等待 → 驗證」在 script 裡用好幾次；算一個值回來（連讀 N 次取平均）。
+
+這一項只做**單一檔案內**的副程式；`include` / 模組另外決定（見最後的「不做」）。
+
+設計原則：不能破壞「逐行高亮、單步、trace 對得上每一行」（SPEC 開頭）。所以呼叫本身必須是一行，不能藏在運算式裡。
+
+```
+connect rtu "COM3" baud 19200 parity E unit 3 timeout 500ms as inv1
+connect rtu "COM3" baud 19200 parity E unit 5 timeout 500ms as inv2
+
+sub start_inverter(dev, hz) {
+    dev.hr[0] = hz * 100
+    dev.coil[0] = ON
+    wait dev.di[0] == ON timeout 3s else fail "變頻器沒有啟動"
+}
+
+sub avg_ir(dev, addr, n) {
+    let sum = 0
+    repeat n {
+        let sum = sum + dev.ir[addr]
+        delay 100ms
+    }
+    return sum / n
+}
+
+start_inverter(inv1, 15)
+start_inverter(inv2, 20)
+let a = avg_ir(inv1, 10, 5)
+
+finally {
+    inv1.coil[0] = OFF
+    inv2.coil[0] = OFF
+}
+```
+
+文法：
+
+```
+stmt       : ... | subDecl | callStmt | returnStmt ;
+subDecl    : 'sub' name=ID '(' (ID (',' ID)*)? ')' block ;
+callStmt   : call ;
+returnStmt : 'return' expr? ;
+primary    : ... | call ;
+call       : name=ID '(' (expr (',' expr)*)? ')' ;
+```
+
+- `sub`、`return` 成為保留字。既有 script 用它們當變數名稱會變成語法錯誤。
+- `call` 放進運算式的 `primary`，而不是只寫在 `let` 的文法裡：這樣 `if f(x) > 0` 能解析成功，再由靜態檢查給出清楚的訊息（MS1121），而不是難懂的語法錯誤。
+- 行首的 `ID` 現在有三種可能：裝置前綴（`plc.hr[0]`）、呼叫（`f(`）、未知陳述句。看下一個 token 判斷；都不是時訊息照舊（D-005）。
+
+呼叫的位置：
+
+**呼叫只能出現在兩個地方**：單獨一行（`start_inverter(inv1, 15)`），或 `let` 的整個右邊（`let a = avg_ir(inv1, 10, 5)`）。其他位置（`if`、`wait`、`expect` 的條件、運算式的一部分、引數裡、插值 `{f(x)}`、寫入的右邊 `hr[0] = f(x)`）都是 MS1121。
+
+理由：
+
+- `wait f(x) > 3` 每次輪詢都要跑完一整個副程式，GUI 的「等待（橘）」、輪詢次數、最後值（D-033）都不知道該指哪一行。
+- 讀取快取（D-015）的單位是「一個陳述句的一次求值」；運算式裡的呼叫會讓一次求值跨越很多行，快取範圍說不清楚。
+- Step 停在運算式中間不合理；限制成一行一個呼叫，Step Into / Over / Out 的語意就很自然。
+
+需要在條件裡用時，先 `let` 再判斷：
+
+```
+let v = avg_ir(inv1, 10, 5)
+expect v < 900 else fail "平均值過高"
+```
+
+宣告：
+
+- `sub` 只能寫在檔案最上層，不能放在區塊內或其他 `sub` 內（MS1125）。`finally` 仍然必須是檔案最後，寫在 `finally` 之後的 `sub` 和其他陳述句一樣是語法錯誤（MS1001）。
+- 宣告位置不限，可以在呼叫之後（先呼叫、檔案後面才定義，像 G-code 把副程式放在主程式後面）。靜態檢查先收集所有 `sub` 再檢查呼叫。
+- 執行時跳過 `sub` 宣告本身：不送 `LineEntered`。斷點設在 `sub` 那一行不會停（和設在註解行相同），要停在副程式裡就設在本體內的行。
+- 名稱和變數、裝置名稱、`catch` 變數共用同一個命名空間；同名是 MS1120。同名的兩個 `sub` 也是 MS1120（沒有多載）。
+
+範圍：
+
+**副程式的本體只看得到自己的參數和區域變數**，看不到主程式或呼叫端的變數。
+
+- 理由：D-008 的 `let x` 在外層已有 `x` 時會重新指定外層的 `x`。如果副程式看得到呼叫端的變數，裡面的 `let i = 0` 會悄悄改掉呼叫端的迴圈計數。隔離之後，副程式內的 `let` 一定是自己的區域變數。
+- 參數是本體最外層的區域變數，可以用 `let` 重新指定（只影響自己）。本體內的區塊範圍照 D-008。
+- 傳值：引數在呼叫時求值一次後複製進去；陣列也是複製。副程式改不到呼叫端的任何變數，要拿回結果就 `return`。
+- 裝置名稱是全域的（D-049），本體可以直接用 `plc.hr[0]`，也可以用不加前綴的位址操作預設裝置。
+- 錯誤變數（`error_kind` 等）只在本體內自己的 `catch` 裡有；呼叫端 `catch` 的錯誤變數看不到。
+- 主程式的常數要用就當參數傳進去。全域常數（`const`）之後有需要再另外決定。
+
+裝置參數：
+
+參數在本體內被當成前綴使用（`dev.hr[0]`），它就是**裝置參數**；不需要另外標示型別。
+
+- 裝置參數只能當前綴，或原樣傳給另一個副程式的裝置參數；拿來當值（`let x = dev`、`log "{dev}"`）是 MS1122。
+- 判定會沿著呼叫傳遞：`sub a(d) { b(d) }` 而 `b` 的第一個參數是裝置參數，`a` 的 `d` 也是。靜態檢查以固定點計算。
+- 呼叫端傳給裝置參數的必須是 `connect … as` 宣告的裝置名稱（或呼叫端自己的裝置參數）；傳一般運算式、或把裝置名稱傳給一般參數，是 MS1122。
+- 名稱仍然是靜態的，只是在呼叫時才綁定，不違反 D-049「不做動態名稱」的理由：每一次呼叫用的是哪一台，看呼叫那一行就知道。
+- 預設裝置沒有名稱，不能當引數傳。需要時就幫它加上 `as`。
+
+`log` 要顯示是哪一台時，再傳一個字串參數（`start_inverter(inv1, "inv1", 15)`）。之後可以考慮讓插值支援 `{dev}` 顯示裝置名稱，第一版不做。
+
+return：
+
+- `return` 結束副程式，回到呼叫端的下一個陳述句。可以穿過本體內的迴圈、`if`、`try`、`catch`（`try` 內的 `return` 讓 `try` 直接結束，不進 `catch`；和 D-050 的 `continue` 相同）。
+- `return expr` 帶回一個值。同一個 `sub` 裡所有 `return` 都要一致：全部帶值或全部不帶值，混用是 MS1123。
+- 帶值的副程式稱為「有回傳值」：
+  - 可以用在 `let x = f()`，也可以單獨一行呼叫（值丟掉，不警告；例如只為了讀取的副作用）。
+  - 執行到本體結尾卻沒有 `return expr` → 執行期 MS3208（`script` 類別）。不做「所有路徑都有 return」的靜態分析。
+- 沒有回傳值的副程式用在 `let x = f()` → MS1123。
+- 主程式（最上層、`finally`）裡的 `return` → MS1123。要提早結束 script 用 `fail`，或把主流程包進迴圈用 `break`。
+
+控制流程與錯誤：
+
+- `break`、`continue` 不能穿過副程式邊界：本體內不在迴圈裡的 `break` / `continue` 是 MS1107，即使呼叫端在迴圈裡。
+- `retry` 同理，只能回到本體內的 `try`；本體內不在 `catch` 裡的 `retry` 是 MS1116。
+- 執行期錯誤（含 `fail`）照常往外傳：本體內沒有攔截時，一路傳到呼叫端的 `try` / `catch`，都沒有就是 script 失敗，進入 `finally`。呼叫端的 `retry` 會從 `try` 開頭重來，副程式也會從頭再被呼叫。
+- `catch` 內的 `error_line` 是**錯誤實際發生的那一行**（可能在副程式本體內），不是呼叫那一行。
+- 不允許遞迴（含間接遞迴）：呼叫圖有環就是 MS1124。這類 script 不需要遞迴，禁掉之後呼叫深度最多等於副程式的數量，不必處理堆疊溢位。
+
+本體內不能用的陳述句：
+
+`connect`、`option`、`unit` 不能出現在副程式本體內，巢狀的 `sub` 也不行（MS1125）；`finally` 寫在區塊內本來就是語法錯誤。
+
+- `option`、`unit` 立即生效、影響之後所有陳述句（SPEC 4.7、D-018），放在副程式裡會把狀態帶回呼叫端，讀 script 的人看呼叫那一行看不出來。
+- `connect` 放在副程式裡，裝置何時存在就要看呼叫順序，D-049 的靜態檢查（MS1108、MS1119）都要改成跨呼叫分析。重連的寫法照 D-044 / D-049，放在主程式的 `try` 開頭。
+
+和既有靜態檢查的互動：
+
+- **MS1111（finally 的限制）間接適用**：`finally` 呼叫的副程式（含間接呼叫）裡不能有 `loop`、`while`、沒有 timeout 的 `wait`、`retry`。錯誤標在副程式內違規的那一行，訊息附上是從 `finally` 第幾行呼叫的。只從主程式呼叫的副程式不受限制。
+- **MS2002（迴圈沒有阻塞的陳述句）**：呼叫視為會阻塞，若被呼叫的副程式（含間接呼叫）本體內有任何會阻塞的陳述句。和現在一樣不看執行期的值（`if` 裡的阻塞陳述句也算）。
+- **MS1108（connect 之前讀寫）**：呼叫那一行傳入的裝置引數照舊依原始碼順序檢查。本體內直接使用的裝置名稱不做 MS1108，因為呼叫時機靜態判斷不了；執行期照舊是 MS3104（尚未連線）。
+- **MS1118**：本體內不加前綴的位址，在沒有預設裝置的檔案裡照舊是 MS1118。
+- **MS2003（沒用到的變數）**：包含沒用到的參數。
+- 讀取快取（D-015）：呼叫那一行的引數求值是一次求值（`let x = f(hr[0], hr[0])` 只讀一次）；本體內每個陳述句照舊各自求值。
+
+執行控制與事件：
+
+- **呼叫那一行像複合陳述句**（D-019）：`LineEntered` 與 `LineExited` 包住整個副程式的執行；本體內的陳述句照常送出自己的 `LineEntered` / `LineExited`，`Span` 是本體內的位置。
+- `LineEntered` 與 `Paused` 增加 `CallStack`（`IReadOnlyList<CallFrame>?`，`CallFrame(Name, CallSite)`，由外到內；主程式為 null）。`LoopIterations` 只列**同一層**（同一個副程式本體或主程式）內的迴圈；呼叫端的迴圈圈數在副程式執行期間不變，GUI 照舊顯示在呼叫端的迴圈行上（D-033）。
+- 執行期錯誤的 `Diagnostic` 增加 `CallStack`（同樣的 `CallFrame` 清單；預設是共用的空陣列，不影響 record 的相等比較）。錯誤離開副程式時，最內層的陳述句先補上當時的路徑。CLI 在診斷後面每一層多印一行：「呼叫路徑：第 18 行 start_inverter(inv1, 15)」；log 檔與 GUI 輸出面板在訊息後面加上「（呼叫路徑：第 18 行 start_inverter）」。
+- `ExecutionControl`：
+  - 現有的 `Step` 就是 **Step Into**（停在下一個陳述句，包含進入副程式）。
+  - 新增 **Step Over**：停在下一個呼叫深度 ≤ 目前深度的陳述句。
+  - 新增 **Step Out**：停在下一個呼叫深度 < 目前深度的陳述句；在主程式裡等同 Run。
+  - 深度只算副程式呼叫，不算區塊：在 `repeat` 那一行 Step Over 仍然會進入迴圈內第一行，和現在的 Step 相同。
+  - 斷點不看深度，設在副程式本體內的斷點每次呼叫都會停。
+  - `finally` 期間不停下（D-021）不變，`finally` 呼叫的副程式也一樣。
+
+CLI、GUI、編輯器：
+
+- CLI trace：副程式本體內的行，原始碼文字前面依呼叫深度每層加 2 個空白；呼叫那一行照舊印出（含引數）。既有 examples 沒有 `sub`，golden trace 不變。log 檔（D-046）的 `TRACE` 行只有封包、`WAIT`、`RETRY`，不印陳述句，所以不變。
+- GUI：
+  - 執行中，呼叫那一行維持「執行中（黃）」，本體內正在執行的行也是黃色，所以畫面上看得到「從哪裡呼叫、現在在哪」。
+  - 暫停時，狀態列顯示「停在 L5（單步，在 start_inverter 內，呼叫路徑：第 18 行 start_inverter）」；呼叫超過一層時列出完整路徑。第一版不做獨立的呼叫堆疊面板。
+  - 快捷鍵照 Visual Studio：原本的「單步」（F10）改成 **Step Over**，另外加上「進入」（F11，Step Into）與「跳出」（Shift+F11，Step Out，只在暫停時可用）。沒有副程式的 script 裡 Step Over 和原本的單步完全相同，所以 F10 的行為對既有 script 不變。閒置時按 F10 或 F11 都是「以單步開始執行」。
+  - `IScriptRunService.Step(StepKind)`：`Into`（預設）/ `Over` / `Out`。
+  - 封包面板（D-032）不變：封包歸在實際送出它的那一行，雙擊跳到本體內的行。
+  - 執行結束只留紅 / 灰行（D-033）：副程式內失敗時，失敗的那一行和呼叫那一行都標紅。
+- 自動完成（D-045）：行首與 `let x =` 後面（`=` 之後還沒有內容時）列出副程式名稱；呼叫的引數位置照一般運算式列出（包含裝置名稱）。最上層列出 `sub`，副程式內列出 `return`、不列 `connect` / `unit` / `option`；副程式內的變數只列參數與本體自己的變數，`break` / `continue` / `retry` 只看本體自己的迴圈與 `catch`。D-045「不做函式簽章提示」維持不變。
+- 語法高亮加上 `sub`、`return`。
+- Formatter：`sub name(a, b) {`、呼叫的 `f(a, b)`：名稱與 `(` 相連，逗號後一個空白，括號內側不加空白。空行照既有規則（D-043），不強制在 `sub` 前後加空行。
+
+診斷代碼：
+
+| 代碼 | 嚴重度 | 規則 |
+|---|---|---|
+| MS1107 | Error | （擴充）副程式本體內的 `break` / `continue` 不在本體的迴圈內 |
+| MS1111 | Error | （擴充）`finally` 間接呼叫的副程式違反 finally 的限制 |
+| MS1116 | Error | （擴充）副程式本體內的 `retry` 不在本體的 `catch` 內 |
+| MS1120 | Error | 副程式名稱錯誤：呼叫不存在的副程式、重複定義、和變數 / 裝置 / 參數 / `catch` 變數同名、同一個 `sub` 的參數重名、引數數量不符 |
+| MS1121 | Error | 呼叫出現在單獨一行、`let` 右邊以外的位置 |
+| MS1122 | Error | 裝置參數用錯：當成值使用，或呼叫時傳入的不是裝置名稱；裝置名稱傳給一般參數 |
+| MS1123 | Error | `return` 用錯：在主程式或 `finally` 裡、同一個 `sub` 混用帶值與不帶值、`let x = f()` 的 `f` 沒有回傳值 |
+| MS1124 | Error | 遞迴呼叫（含間接） |
+| MS1125 | Error | `sub` 不在檔案最上層（在區塊、`finally`、另一個 `sub` 內）；副程式本體內使用 `connect`、`option`、`unit` |
+| MS2005 | Warning | 定義了沒有被呼叫的副程式 |
+| MS3208 | `script` | 有回傳值的副程式執行到結尾卻沒有 `return` |
+
+不做（第一版）：
+
+- **在運算式裡呼叫**：理由見「呼叫的位置」。之後若需要，可以另外加「純運算式函式」（本體只有一個運算式、不能讀寫裝置），它不涉及 Step 與快取。
+- **`include` / 模組**：跨檔案後，`SourceSpan`、`Diagnostic`、行事件、斷點、GUI 高亮都要從「行號」改成「檔案 + 行號」，影響比副程式本身大。等確認有「多支 script 共用同一段」的需求再決定。
+- 遞迴、巢狀定義、多載、預設參數、具名引數、傳參考。
+- 看得到外層變數（閉包）、全域變數、`const`。
+- 把預設裝置當引數傳、裝置陣列、插值顯示裝置名稱。
+- 獨立的呼叫堆疊面板、Step Over 跳過整個迴圈。
+
+影響範圍：
+
+文法、AST（`SubDecl`、`CallStmt`、`CallExpr`、`ReturnStmt`；`LetStmt` 右邊可以是呼叫）、AstBuilder、Analyzer（副程式表、呼叫圖、裝置參數的固定點推論、MS1111 / MS2002 的間接檢查）、Interpreter（呼叫框架、隔離的範圍、`return` 的控制流程）、ExecutionControl（Step Over / Out、呼叫深度）、事件（`CallStack`）、Diagnostic（呼叫路徑）、CLI（trace、診斷輸出）、GUI（狀態列、Step 按鈕、行狀態、自動完成、語法高亮）、Formatter、`skills/modscript/references/`（language、diagnostics、cookbook）、`docs/wiki`、新增範例 `examples/subroutines.mbs`（含 golden trace）、SPEC 第 1、4、5、8、10 節。
+
+使用者已確認（2026-12-14）：
+
+1. 關鍵字用 `sub`（另一個選擇是 `def` 或 `func`）。
+2. 呼叫只限單獨一行與 `let` 右邊。
+3. 副程式看不到主程式的變數（包括「只讀」也不行）。
+4. 本體內禁止 `connect` / `option` / `unit`。
+5. 先不做 `include`。
+
+實作備註：
+
+- `SubTable`（Language）：最上層的 `sub`、每個 `sub` 的裝置參數（固定點推論）、呼叫關係。Analyzer 與 Interpreter 共用，裝置參數的判定才會一致。
+- Interpreter：呼叫時建立新的 `Scope`（沒有 parent）、新的 `LoopIterations`、裝置參數 → 裝置名稱的對照表；`RegRef.Device` 是裝置參數時，讀寫前換成呼叫時傳入的裝置。`Flow.Return` 和 `Retry` 一樣穿過迴圈、`if`、`try`、`catch`，回到 `Invoke`。
+- GUI 的 `LineStateTracker`：副程式本體的迴圈鏈從本體自己算起，和 `LoopIterations` 一致。
+- 測試：`tests/ModScript.Language.Tests/SubroutineLanguageTests.cs`（語法、靜態檢查、格式化、自動完成）、`tests/ModScript.Runtime.Tests/SubroutineTests.cs`（執行、裝置參數、return、錯誤與呼叫路徑、Step Over / Into / Out、trace）、`tests/ModScript.Ui.Tests/SubroutineUiTests.cs`（行狀態、狀態列、Step 命令）。

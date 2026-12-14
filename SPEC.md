@@ -10,13 +10,13 @@ ModScript 是一個用來操作 Modbus 裝置的腳本語言與執行器。
 ## 1. 範圍
 
 ### 要做
-- 語言：連線、讀寫 coil / discrete input / input register / holding register、變數、運算式、`wait`、`delay`、`expect`、`log`、`if`、`repeat`、`while`、`loop`、`break`、`continue`（D-050）、`finally`
+- 語言：連線、讀寫 coil / discrete input / input register / holding register、變數、運算式、`wait`、`delay`、`expect`、`log`、`if`、`repeat`、`while`、`loop`、`break`、`continue`（D-050）、`finally`、副程式 `sub` / `return`（D-051）
 - 傳輸：Modbus TCP、Modbus RTU（serial）
 - 執行器：逐陳述句執行、執行事件（行進入/離開、封包、log）、Run / Step / Pause / Stop、斷點
 - 工具：CLI 執行器（含 trace 輸出）、之後的 GUI（逐行高亮 + 封包面板）
 
 ### 不做（MVP）
-- 使用者自訂函式、模組 import
+- 模組 import（單一檔案內的副程式已實作，見 docs/decisions.md D-051）
 - `try/catch`（之後依使用者要求實作，見 docs/decisions.md D-044）
 - 多個同時連線
 - 自動合併相鄰位址的讀取
@@ -163,6 +163,9 @@ finally {
 | `break` | 跳出最內層迴圈 |
 | `continue` | 結束這一次迭代，進入最內層迴圈的下一次（D-050） |
 | `finally { }` | 只能出現一次，且必須在檔案最後。見 6.4 |
+| `sub name(a, b) { }` | 定義副程式（D-051），只能在檔案最上層。本體只看得到參數與自己的變數；參數當成前綴使用（`a.hr[0]`）即為裝置參數 |
+| `name(expr, ...)` | 呼叫副程式。呼叫只能單獨一行，或是 `let x = name(...)` 的整個右邊 |
+| `return [expr]` | 結束副程式回到呼叫端，可帶回一個值 |
 
 ### 4.5 運算式
 
@@ -218,6 +221,7 @@ stmt         : connectStmt | unitStmt | optionStmt
              | waitStmt    | delayStmt | expectStmt | failStmt | logStmt
              | ifStmt      | repeatStmt | whileStmt | loopStmt | breakStmt
              | continueStmt                                   // D-050
+             | subDecl     | callStmt   | returnStmt          // D-051
              ;
 
 connectStmt  : 'connect' transport=('tcp' | 'rtu') STRING connOpt* ('as' device=ID)? ;   // as：D-049
@@ -241,6 +245,11 @@ loopStmt     : 'loop' block ;
 breakStmt    : 'break' ;
 continueStmt : 'continue' ;
 
+subDecl      : 'sub' name=ID '(' (ID (',' ID)*)? ')' block ;   // D-051
+callStmt     : call ;
+returnStmt   : 'return' expr? ;
+call         : name=ID '(' (expr (',' expr)*)? ')' ;
+
 regRef       : (device=ID '.')? space=('coil' | 'di' | 'hr' | 'ir')    // 裝置前綴：D-049
                '[' expr ('..' expr)? ']'
                ('.' INT)?
@@ -251,6 +260,7 @@ expr         : '(' expr ')'                                          # Paren
              | regRef                                                # Read
              | '[' expr (',' expr)* ']'                              # Array
              | literal                                               # Lit
+             | call                                                  # CallE     // 位置由 Analyzer 限制（MS1121）
              | ID                                                    # Var
              | op=('-' | '~') expr                                   # Unary
              | expr op=('*' | '/' | '%') expr                        # Mul
@@ -385,7 +395,9 @@ Script 的結束狀態：`Completed`、`Failed`、`Stopped`。
 | 指令 | 行為 |
 |---|---|
 | Run | 連續執行，遇到斷點停下 |
-| Step | 執行一個陳述句後停下（進入區塊時停在區塊第一行） |
+| Step | 執行一個陳述句後停下（進入區塊或副程式時停在第一行，即 Step Into） |
+| Step Over | 和 Step 相同，但呼叫副程式的那一行整個執行完才停（D-051） |
+| Step Out | 執行到目前的副程式結束，停在呼叫端的下一個陳述句；在主程式裡等同 Run（D-051） |
 | Pause | 目前陳述句完成後停下（不中斷進行中的 Modbus 交易） |
 | Stop | 取消 token，跳到 `finally` |
 | 斷點 | 以行號設定；執行到該行的陳述句**之前**停下 |
@@ -397,13 +409,15 @@ Script 的結束狀態：`Completed`、`Failed`、`Stopped`。
 ```csharp
 public abstract record ExecEvent(DateTimeOffset Time);
 public record ScriptStarted(DateTimeOffset Time) : ExecEvent(Time);
-public record LineEntered(DateTimeOffset Time, SourceSpan Span, IReadOnlyList<int> LoopIterations) : ExecEvent(Time);
+public record LineEntered(DateTimeOffset Time, SourceSpan Span, IReadOnlyList<int> LoopIterations,
+    IReadOnlyList<CallFrame>? CallStack = null) : ExecEvent(Time);   // CallStack：D-051
 public record LineExited(DateTimeOffset Time, SourceSpan Span, LineResult Result) : ExecEvent(Time); // Ok / Failed
 public record LineWaiting(DateTimeOffset Time, SourceSpan Span, int PollCount, string LastValue) : ExecEvent(Time);
 public record FrameSent(DateTimeOffset Time, SourceSpan Span, byte[] Bytes) : ExecEvent(Time);
 public record FrameReceived(DateTimeOffset Time, SourceSpan Span, byte[] Bytes, TimeSpan Elapsed) : ExecEvent(Time);
 public record LogEmitted(DateTimeOffset Time, SourceSpan Span, string Message) : ExecEvent(Time);
-public record Paused(DateTimeOffset Time, SourceSpan Span, PauseReason Reason) : ExecEvent(Time);   // Step / Pause / Breakpoint
+public record Paused(DateTimeOffset Time, SourceSpan Span, PauseReason Reason,
+    IReadOnlyList<CallFrame>? CallStack = null) : ExecEvent(Time);   // Step / Pause / Breakpoint；CallStack：D-051
 public record ScriptFinished(DateTimeOffset Time, FinishStatus Status, Diagnostic? Error, FinallyResult? Finally) : ExecEvent(Time);
 ```
 
@@ -478,7 +492,7 @@ modscript run script.mbs [--trace]    # 執行；--trace 顯示行號與封包
 
 ### M6：GUI（Avalonia UI，見 docs/decisions.md D-048）
 - 程式碼編輯區：逐行高亮（執行中、等待、完成、失敗）、行號區點擊設定斷點、迴圈行顯示迭代次數。
-- 控制列：Run / Step / Pause / Stop。
+- 控制列：Run / Step / Pause / Stop；有副程式時另有 Step Into / Step Out（D-051）。
 - 封包面板：依行號分組；`wait` 的輪詢封包收合成「×N，最後值」。
 - 效能：高亮更新節流至約 30 Hz；封包與 log 用 ring buffer（預設各 10,000 筆）。
 
@@ -494,3 +508,4 @@ modscript run script.mbs [--trace]    # 執行；--trace 顯示行號與封包
 - `foreach x in [..]`
 - HSL Communication transport
 - Language Server（VS Code 語法高亮、診斷、補全）
+- 副程式（已實作，見 docs/decisions.md D-051：`sub`、`return`、裝置參數）；`include` / 多檔案仍未做

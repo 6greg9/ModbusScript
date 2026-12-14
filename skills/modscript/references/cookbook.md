@@ -218,6 +218,57 @@ try {
 }
 ```
 
+## 對多台裝置做同一套流程（副程式）
+
+參數在副程式內當成前綴（`dev.hr[0]`）就是裝置參數，呼叫時傳 `connect … as` 的名稱。副程式看不到主程式的變數，要用的值當參數傳進去。
+
+```mbs
+connect rtu "COM3" baud 19200 unit 3 timeout 500ms as inv1
+connect rtu "COM3" baud 19200 unit 5 timeout 500ms as inv2
+
+sub ramp_to(dev, target, step) {
+    let v = dev.hr[0]
+    while v != target timeout 30s {
+        if v < target {
+            let v = v + step
+            if v > target {
+                let v = target
+            }
+        } else {
+            let v = v - step
+            if v < target {
+                let v = target
+            }
+        }
+        dev.hr[0] = v
+        delay 200ms
+    }
+}
+
+ramp_to(inv1, 1500, 100)
+ramp_to(inv2, 1200, 100)
+```
+
+## 量測一個值並帶回（`return`）
+
+呼叫要寫在 `let` 的右邊，不能直接放進 `if` / `expect`。
+
+```mbs
+connect tcp "192.168.1.10:502"
+
+sub average(addr, n) {
+    let sum = 0
+    repeat n {
+        let sum = sum + ir[addr]
+        delay 100ms
+    }
+    return sum / n
+}
+
+let a = average(10, 5)
+expect a < 900 else fail "平均值 {a} 超過上限"
+```
+
 ## 掃描時跳過未啟用的通道（`continue`）
 
 ```mbs

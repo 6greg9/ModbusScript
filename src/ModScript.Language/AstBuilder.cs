@@ -86,7 +86,15 @@ internal sealed class AstBuilder
             P.ContinueStmtContext c => new ContinueStmt(SpanOf(c)),
             P.TryStmtContext c => BuildTry(c),
             P.RetryStmtContext c => new RetryStmt(SpanOf(c)),
-            _ =>throw new InvalidOperationException($"未處理的陳述句 {child.GetType().Name}"),
+            P.SubDeclContext c => new SubDecl(
+                c.name.Text,
+                SpanOf(c.name),
+                c.ID().Skip(1).Select(p => new SubParam(p.GetText(), SpanOf(p))).ToList(),
+                BuildBlock(c.block()),
+                SpanOf(c)),
+            P.CallStmtContext c => new CallStmt(BuildCall(c.call()), SpanOf(c)),
+            P.ReturnStmtContext c => new ReturnStmt(c.expr() is { } rv ? BuildExpr(rv) : null, SpanOf(c)),
+            _ => throw new InvalidOperationException($"未處理的陳述句 {child.GetType().Name}"),
         };
     }
 
@@ -177,6 +185,7 @@ internal sealed class AstBuilder
             case P.ArrayContext a: return new ArrayExpr(a.expr().Select(BuildExpr).ToList(), span);
             case P.LitContext l: return BuildLiteral(l.literal());
             case P.VarContext v: return new VarExpr(v.ID().GetText(), span);
+            case P.CallEContext c: return BuildCall(c.call());
             case P.UnaryContext u:
                 return new UnaryExpr(u.op.Text == "-" ? UnaryOp.Negate : UnaryOp.BitNot, BuildExpr(u.expr()), span);
             case P.NotContext n: return new UnaryExpr(UnaryOp.Not, BuildExpr(n.expr()), span);
@@ -196,6 +205,9 @@ internal sealed class AstBuilder
             default: throw new InvalidOperationException($"未處理的運算式 {ctx.GetType().Name}");
         }
     }
+
+    private CallExpr BuildCall(P.CallContext c) =>
+        new(c.name.Text, SpanOf(c.name), c.expr().Select(BuildExpr).ToList(), SpanOf(c));
 
     private BinaryExpr Bin(BinaryOp op, P.ExprContext l, P.ExprContext r, SourceSpan span) =>
         new(op, BuildExpr(l), BuildExpr(r), span);

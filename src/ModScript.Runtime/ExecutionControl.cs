@@ -17,6 +17,10 @@ public sealed class ExecutionControl : IDisposable
     private bool _pauseRequested;
     private bool _stepRequested;
     private bool _suppressPausing;
+    /// <summary>Step 停下的條件：下一個呼叫深度 ≤ 這個值的陳述句（D-051）。Step Into 為 int.MaxValue。</summary>
+    private int _stepMaxDepth = int.MaxValue;
+    /// <summary>最近一個陳述句的呼叫深度（主程式為 0）。</summary>
+    private int _lastDepth;
 
     /// <param name="startPaused">true 時在第一個陳述句之前就停下（以 Step 開始）。</param>
     public ExecutionControl(bool startPaused = false) => _stepRequested = startPaused;
@@ -67,16 +71,41 @@ public sealed class ExecutionControl : IDisposable
         {
             _pauseRequested = false;
             _stepRequested = false;
+            _stepMaxDepth = int.MaxValue;
             ReleaseLocked();
         }
     }
 
-    /// <summary>執行一個陳述句後停下（進入區塊時停在區塊第一行）。</summary>
+    /// <summary>Step Into：執行一個陳述句後停下（進入區塊或副程式時停在第一行）。</summary>
     public void Step()
     {
         lock (_gate)
         {
             _stepRequested = true;
+            _stepMaxDepth = int.MaxValue;
+            ReleaseLocked();
+        }
+    }
+
+    /// <summary>Step Over：和 Step 相同，但呼叫副程式的那一行整個執行完才停（D-051）。</summary>
+    public void StepOver()
+    {
+        lock (_gate)
+        {
+            _stepRequested = true;
+            _stepMaxDepth = _lastDepth;
+            ReleaseLocked();
+        }
+    }
+
+    /// <summary>Step Out：執行到目前的副程式結束，停在呼叫端的下一個陳述句；在主程式裡等同 Run（D-051）。</summary>
+    public void StepOut()
+    {
+        lock (_gate)
+        {
+            _pauseRequested = false;
+            _stepRequested = _lastDepth > 0;
+            _stepMaxDepth = _lastDepth > 0 ? _lastDepth - 1 : int.MaxValue;
             ReleaseLocked();
         }
     }
@@ -114,16 +143,21 @@ public sealed class ExecutionControl : IDisposable
         }
     }
 
-    public async ValueTask BeforeStatementAsync(SourceSpan span, CancellationToken ct)
+    public ValueTask BeforeStatementAsync(SourceSpan span, CancellationToken ct) => BeforeStatementAsync(span, null, ct);
+
+    /// <param name="callStack">呼叫路徑（由外到內）；主程式為 null 或空。長度就是呼叫深度（D-051）。</param>
+    public async ValueTask BeforeStatementAsync(SourceSpan span, IReadOnlyList<CallFrame>? callStack, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         Task wait;
         PauseReason reason;
+        var depth = callStack?.Count ?? 0;
         lock (_gate)
         {
             if (_suppressPausing) return;
+            _lastDepth = depth;
             if (_breakpoints.Contains(span.StartLine)) reason = PauseReason.Breakpoint;
-            else if (_stepRequested) reason = PauseReason.Step;
+            else if (_stepRequested && depth <= _stepMaxDepth) reason = PauseReason.Step;
             else if (_pauseRequested) reason = PauseReason.Pause;
             else return;
 
@@ -133,7 +167,7 @@ public sealed class ExecutionControl : IDisposable
             PausedAt = span;
             wait = _resume.Task;
         }
-        Emit?.Invoke(new Paused(DateTimeOffset.Now, span, reason));
+        Emit?.Invoke(new Paused(DateTimeOffset.Now, span, reason, callStack));
         try
         {
             await wait.WaitAsync(ct).ConfigureAwait(false);

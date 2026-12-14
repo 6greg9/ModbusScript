@@ -78,7 +78,11 @@ public sealed class RunLogFormatter(string scriptName, bool simulated, bool trac
         return lines;
     }
 
-    private static string Describe(Diagnostic? d) => d is null ? "" : $"{d.Code} {d.Message}";
+    private static string Describe(Diagnostic? d) => d is null ? "" : $"{d.Code} {d.Message}{CallPathSuffix(d)}";
+
+    /// <summary>錯誤發生在副程式內時，附上呼叫路徑（D-051）。</summary>
+    public static string CallPathSuffix(Diagnostic d) =>
+        d.CallStack.Count == 0 ? "" : $"（呼叫路徑：{CallFrame.Describe(d.CallStack)}）";
 
     private static string FormatElapsed(TimeSpan t) =>
         t.TotalHours >= 1 ? $"{(int)t.TotalHours}:{t:mm\\:ss}" : t.TotalSeconds.ToString("0.000", CultureInfo.InvariantCulture) + " s";

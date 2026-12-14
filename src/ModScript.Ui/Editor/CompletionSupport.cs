@@ -60,6 +60,7 @@ internal sealed class ScriptCompletionData(CompletionItem item) : ICompletionDat
         CompletionKind.Option => "選項",
         CompletionKind.Constant => "常數",
         CompletionKind.Device => "裝置",
+        CompletionKind.Subroutine => "副程式",
         _ => "",
     };
 

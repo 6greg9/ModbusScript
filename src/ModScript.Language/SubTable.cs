@@ -64,7 +64,6 @@ public sealed class SubTable
         foreach (var s in t._subs.Values)
         {
             t._calls[s] = Walk(s.Body.Statements).SelectMany(CallsOf).ToList();
-            var names = s.Params.Select(p => p.Name).ToList();
             t._deviceParams[s] = s.Params
                 .Select(p => Walk(s.Body.Statements).SelectMany(RegRefsOf).Any(r => r.Device == p.Name))
                 .ToArray();

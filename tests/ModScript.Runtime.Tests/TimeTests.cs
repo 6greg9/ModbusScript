@@ -89,10 +89,11 @@ public class TimeTests
     public async Task WaitFor_PassesAfterHeld_PollsAtDeadline()
     {
         // 一直成立：0、40、80ms 輪詢，到期剩 20ms 時縮短等待，100ms 再輪詢一次就過
+        // （計時器較粗或第一次讀取較慢時，第 3 次輪詢就已經 ≥ 100ms）
         var o = await Run(Connect + "wait hr[0] == 1 for 100ms every 40ms timeout 5s\n", Sequence(1));
         Assert.Equal(FinishStatus.Completed, o.Result.Status);
         var waits = o.Events.OfType<LineWaiting>().ToList();
-        Assert.Equal(4, waits.Count);
+        Assert.InRange(waits.Count, 3, 4);
         Assert.All(waits, w => Assert.Equal(TimeSpan.FromMilliseconds(100), w.HoldFor));
         Assert.Equal(TimeSpan.Zero, waits[0].Held);
         Assert.True(waits[^1].Held >= TimeSpan.FromMilliseconds(100));
@@ -129,6 +130,22 @@ public class TimeTests
     {
         var o = await Run(Connect + "let need = 1s\nwait hr[0] == 1 for need every 20ms timeout 60ms else fail \"沒有穩定\"\n", Sequence(0));
         Assert.Equal(("MS3003", "沒有穩定"), (o.Result.Error!.Code, o.Result.Error.Message));
+    }
+
+    [Fact]
+    public async Task WaitFor_EqualToTimeout_PassesEvenIfFirstReadIsSlow()
+    {
+        // 第一次讀取花 80ms：連續成立的起點是輪詢開始的時間（和逾時同一個起點），不是讀完的時間
+        var fake = new FakeTransport();
+        fake.HoldingRegisters[0] = 1;
+        int reads = 0;
+        fake.BeforeRequest = c =>
+        {
+            if (c.FunctionCode == 3 && reads++ == 0) Thread.Sleep(80);
+        };
+        var o = await Run(Connect + "wait hr[0] == 1 for 200ms every 50ms timeout 200ms\n", fake);
+        Assert.Equal(FinishStatus.Completed, o.Result.Status);
+        Assert.True(o.Events.OfType<LineWaiting>().Last().Held >= TimeSpan.FromMilliseconds(200));
     }
 
     [Fact]

@@ -554,6 +554,9 @@ public sealed class Interpreter
         while (true)
         {
             poll++;
+            // 輪詢的時間點取讀取「之前」，和逾時同一個起點（第一次輪詢就是 0）：
+            // 取讀取之後的話，第一次讀取較慢時 for T timeout T 會差一點點而逾時
+            var polledAt = poll == 1 ? TimeSpan.Zero : sw.Elapsed;
             _frameSpan = w.Span;
             var ctx = new EvalContext(w.Span);   // 每次輪詢都是新的一次求值
             Value shown, result;
@@ -577,10 +580,9 @@ public sealed class Interpreter
             else
             {
                 // 持續成立（D-052）：只看輪詢的時間點；一次不成立就重新計時
-                var at = sw.Elapsed;
-                if (ok) trueSince ??= at;
+                if (ok) trueSince ??= polledAt;
                 else trueSince = null;
-                var held = trueSince is { } since ? at - since : TimeSpan.Zero;
+                var held = trueSince is { } since ? polledAt - since : TimeSpan.Zero;
                 if (held > longestHeld) longestHeld = held;
                 Emit(new LineWaiting(Now, w.Span, poll, ValueFormatter.Format(shown), held, need));
                 if (ok && held >= need) return;

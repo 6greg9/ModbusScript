@@ -966,7 +966,7 @@ CLI、GUI、編輯器：
 | MS1123 | Error | `return` 用錯：在主程式或 `finally` 裡、同一個 `sub` 混用帶值與不帶值、`let x = f()` 的 `f` 沒有回傳值 |
 | MS1124 | Error | 遞迴呼叫（含間接） |
 | MS1125 | Error | `sub` 不在檔案最上層（在區塊、`finally`、另一個 `sub` 內）；副程式本體內使用 `connect`、`option`、`unit` |
-| MS2005 | Warning | 定義了沒有被呼叫的副程式 |
+| MS2005 | Warning | 定義了沒有被呼叫的副程式（只被沒有使用的副程式呼叫也算） |
 | MS3208 | `script` | 有回傳值的副程式執行到結尾卻沒有 `return` |
 
 不做（第一版）：
@@ -1095,5 +1095,5 @@ wait cond [for T] [every T] [timeout T] [else fail "msg"]
 實作備註：
 
 - `elapsed` 用 Interpreter 既有的 `_clock`（`RunAsync` 開始時啟動的 `Stopwatch`），捨去到整數毫秒。
-- `wait … for`：`trueSince` 記下這一段連續成立從何時開始（`wait` 自己的 `Stopwatch` 時間），不成立就清掉；下一次等待取 `every`、到期剩餘時間、逾時剩餘時間三者最小的。`for` 是 0 或負值時等同沒寫。
+- `wait … for`：`trueSince` 記下這一段連續成立從何時開始（`wait` 自己的 `Stopwatch` 時間，取每次輪詢**讀取之前**的時間，第一次輪詢算 0，和 `timeout` 同一個起點；取讀取之後的話，第一次讀取較慢時 `for T timeout T` 會差一點點而逾時），不成立就清掉；下一次等待取 `every`、到期剩餘時間、逾時剩餘時間三者最小的。`for` 是 0 或負值時等同沒寫。
 - 測試：`tests/ModScript.Language.Tests/TimeLanguageTests.cs`（語法、型別、MS1109、MS1126、自動完成）、`tests/ModScript.Runtime.Tests/TimeTests.cs`（`elapsed`、Duration ÷ Duration、`wait … for` 的重新計時與逾時訊息、trace）、`tests/ModScript.Ui.Tests/TimeUiTests.cs`（行狀態與封包面板的「已成立」）。

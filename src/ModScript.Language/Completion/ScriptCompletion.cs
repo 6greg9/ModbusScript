@@ -54,6 +54,8 @@ public static class ScriptCompletion
         public List<string> Devices { get; } = new();
         /// <summary>檔案中的副程式名稱（D-051）。</summary>
         public List<string> Subs { get; } = new();
+        /// <summary>有 return 值的副程式（可以寫在 let 的右邊）。</summary>
+        public HashSet<string> ValueSubs { get; } = new();
 
         /// <summary>目前這一層的區塊：在副程式內時從 sub 的區塊算起（迴圈、catch、變數不跨過副程式邊界，D-051）。</summary>
         private IEnumerable<Block> Frame()
@@ -267,6 +269,34 @@ public static class ScriptCompletion
             else line.Add(t);
         }
         Flush();
+        CollectValueSubs(all, cursorLine, state);
+    }
+
+    /// <summary>有 return 值的 sub（`let x = ▌` 只列這些，D-051）：sub 本體內有「return 後面還有東西」的那一行。</summary>
+    private static void CollectValueSubs(List<IToken> all, int cursorLine, State state)
+    {
+        string? pending = null, current = null;
+        int depth = 0, subDepth = 0;
+        for (int i = 0; i < all.Count; i++)
+        {
+            var t = all[i];
+            if (t.Type == ModScriptLexer.STRING) continue;
+            if (IsKeyword(t, "sub") && depth == 0 && i + 1 < all.Count && all[i + 1].Type == ModScriptLexer.ID)
+                pending = all[i + 1].Text;
+            else if (t.Text == "{")
+            {
+                if (pending is not null && current is null) (current, subDepth, pending) = (pending, depth, null);
+                depth++;
+            }
+            else if (t.Text == "}")
+            {
+                depth = Math.Max(0, depth - 1);
+                if (current is not null && depth == subDepth) current = null;
+            }
+            else if (IsKeyword(t, "return") && current is not null && t.Line != cursorLine
+                     && i + 1 < all.Count && all[i + 1].Type != ModScriptLexer.NL && all[i + 1].Text != "}")
+                state.ValueSubs.Add(current);
+        }
     }
 
     private static BlockKind KindOf(IToken first) => first.Text switch
@@ -341,7 +371,7 @@ public static class ScriptCompletion
                 int eq = rest.FindIndex(t => t.Text == "=");
                 if (eq < 0) return (null, false);
                 if (eq == rest.Count - 1 && Expression([], state, []) is { } exprItems)   // let x = ▌：也可以是呼叫（D-051）
-                    return (exprItems.Concat(SubItems(state)).ToList(), false);
+                    return (exprItems.Concat(SubItems(state, valueOnly: true)).ToList(), false);
                 return WithTypes(Expression(rest.Skip(eq + 1).ToList(), state, []), rest);
 
             case "unit" or "delay" or "if" or "return":
@@ -371,8 +401,10 @@ public static class ScriptCompletion
         return (null, false);
     }
 
-    private static IEnumerable<CompletionItem> SubItems(State state) =>
-        state.Subs.Select(s => new CompletionItem(s, CompletionKind.Subroutine, CompletionCatalog.SubDescription));
+    /// <param name="valueOnly">只列有 return 值的副程式（let 的右邊）。</param>
+    private static IEnumerable<CompletionItem> SubItems(State state, bool valueOnly = false) =>
+        state.Subs.Where(s => !valueOnly || state.ValueSubs.Contains(s))
+            .Select(s => new CompletionItem(s, CompletionKind.Subroutine, CompletionCatalog.SubDescription));
 
     /// <summary>位址後的 :（hr[0]:▌）一律給型別，並自動跳出。</summary>
     private static (IReadOnlyList<CompletionItem>? Items, bool Trigger) WithTypes(IReadOnlyList<CompletionItem>? items, List<IToken> tokens)

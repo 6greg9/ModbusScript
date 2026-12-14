@@ -334,6 +334,50 @@ public class SubroutineLanguageTests
         Assert.Equal((2, 5), (d.Span.StartLine, d.Span.StartCol));
     }
 
+    [Fact]
+    public void MS2005_SubOnlyCalledFromUnusedSub()
+    {
+        var d = Diags(C + "sub a() {\n    b()\n}\nsub b() {\n    hr[0] = 1\n}\nhr[1] = 1\n").Where(x => x.Code == DiagnosticCodes.UnusedSub).ToList();
+        Assert.Equal(2, d.Count);
+        Assert.Contains(d, x => x.Message == "副程式 'a' 沒有被呼叫");
+        Assert.Contains(d, x => x.Message == "副程式 'b' 只被沒有使用的副程式呼叫，不會執行");
+    }
+
+    [Fact]
+    public void MS2005_IndirectCallFromMainOrFinallyCounts()
+    {
+        Clean(C + "sub a() {\n    b()\n}\nsub b() {\n    hr[0] = 1\n}\na()\n");
+        Clean(C + "sub a() {\n    b()\n}\nsub b() {\n    hr[0] = 1\n}\nhr[1] = 1\nfinally {\n    a()\n}\n");
+    }
+
+    // ───────────── 位址範圍與 option addressing ─────────────
+
+    [Fact]
+    public void Addressing_SubUsesOptionInForceAtCall()
+    {
+        // 呼叫時還是 zero_based：hr[0] 合法，即使後面改成 one_based
+        Clean(C + "sub f() {\n    hr[0] = 1\n}\nf()\noption addressing = one_based\nhr[1] = 1\n");
+        // 呼叫時是 one_based：hr[0] 不合法
+        var d = Single(DiagnosticCodes.InvalidRange, C + "option addressing = one_based\nsub f() {\n    hr[0] = 1\n}\nf()\n");
+        Assert.Contains("1–65536", d.Message);
+    }
+
+    [Fact]
+    public void Addressing_SubCalledUnderBothModes_MustBeValidInBoth()
+    {
+        var src = C + "sub f(a) {{\n    hr[{0}] = a\n}}\nf(1)\noption addressing = one_based\nf(2)\n";
+        Assert.Contains("1–65535", Single(DiagnosticCodes.InvalidRange, string.Format(src, 0)).Message);
+        Assert.Contains("1–65535", Single(DiagnosticCodes.InvalidRange, string.Format(src, 65536)).Message);
+        Clean(string.Format(src, 1));
+    }
+
+    [Fact]
+    public void Addressing_IndirectCallUsesCallersMode()
+    {
+        // b 只經由 a 呼叫，a 在 zero_based 時呼叫
+        Clean(C + "sub a() {\n    b()\n}\nsub b() {\n    hr[0] = 1\n}\na()\noption addressing = one_based\nhr[1] = 1\n");
+    }
+
     // ───────────── 格式化 ─────────────
 
     [Fact]
@@ -395,11 +439,25 @@ public class SubroutineLanguageTests
     public void Completion_LoopInCallerDoesNotOfferBreakInSub() =>
         Assert.DoesNotContain("break", Texts("connect tcp \"h\"\nloop {\n    delay 1s\n}\nsub g() {\n    ▌"));
 
+    private const string WithValueSub = WithSub + "sub speed_of(dev) {\n    if dev.hr[1] > 0 {\n        return dev.hr[1]\n    }\n    return 0\n}\n";
+
     [Fact]
-    public void Completion_LetRhs_ListsSubs()
+    public void Completion_LetRhs_ListsOnlySubsWithReturnValue()
     {
-        Assert.Contains("start", Texts(WithSub + "let v = ▌"));
-        Assert.DoesNotContain("start", Texts(WithSub + "let v = 1 + ▌"));   // 運算式中不能呼叫
+        var t = Texts(WithValueSub + "let v = ▌");
+        Assert.Contains("speed_of", t);
+        Assert.DoesNotContain("start", t);                                     // 沒有 return 值：MS1123
+        Assert.DoesNotContain("speed_of", Texts(WithValueSub + "let v = 1 + ▌"));   // 運算式中不能呼叫
+        Assert.Contains("start", Texts(WithValueSub + "▌"));                   // 單獨一行可以呼叫任何 sub
+    }
+
+    [Fact]
+    public void Completion_LetRhs_BareReturnAndStringBracesDoNotCount()
+    {
+        var src = "connect tcp \"h\"\nsub a() {\n    log \"{\"\n    return\n}\nsub b() {\n    return 1\n}\nlet v = ▌";
+        var t = Texts(src);
+        Assert.DoesNotContain("a", t);
+        Assert.Contains("b", t);
     }
 
     [Fact]

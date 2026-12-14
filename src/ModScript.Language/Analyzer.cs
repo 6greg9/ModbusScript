@@ -56,6 +56,13 @@ public sealed class Analyzer
     /// <summary>正在檢查本體的副程式；主程式與 finally 為 null（D-051）。</summary>
     private SubDecl? _currentSub;
     private readonly Dictionary<SubDecl, bool> _subBlocking = new();
+    /// <summary>
+    /// 每個副程式被呼叫時的 addressing（true 為 one_based）：主程式與 finally 的呼叫（含間接呼叫）。
+    /// option 是依執行順序生效的，副程式本體的常數位址要在每一種情況下都合法。
+    /// </summary>
+    private readonly Dictionary<SubDecl, HashSet<bool>> _subAddressing = new();
+    /// <summary>檢查副程式本體時用的 addressing；主程式為 null（用 _oneBased）。</summary>
+    private HashSet<bool>? _currentAddressing;
 
     public static IReadOnlyList<Diagnostic> Analyze(ScriptNode script)
     {
@@ -83,8 +90,12 @@ public sealed class Analyzer
         CheckSubDecls(script, all);
 
         PushScope();
+        var declAddressing = new Dictionary<SubDecl, bool>();
         foreach (var s in script.Body)
-            if (s is not SubDecl) CheckStmt(s);   // 最上層的 sub 在下面另外檢查本體
+        {
+            if (s is SubDecl d) declAddressing.TryAdd(d, _oneBased);   // 沒有被呼叫的 sub 用宣告位置的 addressing
+            else CheckStmt(s);   // 最上層的 sub 在下面另外檢查本體
+        }
         if (script.Finally is { } f)
         {
             _inFinally = true;
@@ -93,7 +104,13 @@ public sealed class Analyzer
         }
         PopScope();
 
-        foreach (var sub in _subs.Subs.Values) CheckSubBody(sub);
+        foreach (var sub in _subs.Subs.Values)
+        {
+            _currentAddressing = _subAddressing.TryGetValue(sub, out var modes) ? modes
+                : [declAddressing.TryGetValue(sub, out var m) ? m : _oneBased];
+            CheckSubBody(sub);
+        }
+        _currentAddressing = null;
         CheckFinallyCalls(script);
     }
 
@@ -339,10 +356,21 @@ public sealed class Analyzer
             }
         }
 
-        var called = all.SelectMany(SubTable.ExprsOf).SelectMany(SubTable.Descendants).OfType<CallExpr>()
+        // 會執行的副程式：主程式或 finally 呼叫的，加上它們間接呼叫的（只被沒有使用的 sub 呼叫的也算沒有使用）
+        static IEnumerable<string> CallNames(IEnumerable<Stmt> stmts) =>
+            SubTable.Walk(stmts).SelectMany(SubTable.ExprsOf).SelectMany(SubTable.Descendants).OfType<CallExpr>().Select(c => c.Name);
+        var used = new HashSet<SubDecl>();
+        foreach (var name in CallNames(script.Body).Concat(CallNames(script.Finally?.Body.Statements ?? [])))
+            if (_subs.Find(name) is { } root && used.Add(root))
+                used.UnionWith(_subs.Reachable(root));
+        var calledAnywhere = all.SelectMany(SubTable.ExprsOf).SelectMany(SubTable.Descendants).OfType<CallExpr>()
             .Select(c => c.Name).ToHashSet();
-        foreach (var sub in _subs.Subs.Values.Where(s => !called.Contains(s.Name)))
-            Warn(DiagnosticCodes.UnusedSub, $"副程式 '{sub.Name}' 沒有被呼叫", sub.NameSpan);
+        foreach (var sub in _subs.Subs.Values.Where(s => !used.Contains(s)))
+            Warn(DiagnosticCodes.UnusedSub,
+                calledAnywhere.Contains(sub.Name)
+                    ? $"副程式 '{sub.Name}' 只被沒有使用的副程式呼叫，不會執行"
+                    : $"副程式 '{sub.Name}' 沒有被呼叫",
+                sub.NameSpan);
     }
 
     private void CheckSubBody(SubDecl sub)
@@ -389,6 +417,13 @@ public sealed class Analyzer
                 if (!(a is VarExpr v && IsDeviceName(v.Name))) CheckExpr(a);
             return;
         }
+
+        if (_currentSub is null)   // 主程式或 finally 的呼叫：這時的 addressing 也適用於間接呼叫到的副程式
+            foreach (var s in _subs.Reachable(sub).Append(sub))
+            {
+                if (!_subAddressing.TryGetValue(s, out var modes)) _subAddressing[s] = modes = new HashSet<bool>();
+                modes.Add(_oneBased);
+            }
 
         if (call.Args.Count != sub.Params.Count)
             Error(DiagnosticCodes.InvalidSubName,
@@ -769,7 +804,10 @@ public sealed class Analyzer
         // 常數位址檢查
         var a = ConstEval.EvaluateInt(r.Index);
         var b = r.RangeEnd is null ? a : ConstEval.EvaluateInt(r.RangeEnd);
-        long min = _oneBased ? 1 : 0, max = _oneBased ? 65536 : 65535;
+        // 副程式本體：在每一個呼叫時的 addressing 下都要合法（兩種都有時是 1–65535）
+        var oneBased = _currentAddressing?.Contains(true) ?? _oneBased;
+        var zeroBased = _currentAddressing?.Contains(false) ?? !_oneBased;
+        long min = oneBased ? 1 : 0, max = zeroBased ? 65535 : 65536;
         bool bad = false;
         if (a is { } av && (av < min || av > max))
         {

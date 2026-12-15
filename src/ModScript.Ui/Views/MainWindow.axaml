@@ -213,7 +213,7 @@
                         <DockPanel>
                             <CheckBox x:Name="FollowExecutionCheck" DockPanel.Dock="Right" Content="跟隨執行" IsChecked="{Binding Editor.FollowExecution}"
                                       VerticalAlignment="Center" FontSize="12" Margin="12,0,0,0"
-                                      ToolTip.Tip="執行時自動捲動到目前執行的行；取消後行高亮照常移動，但不會捲動（選擇會記住）" />
+                                      ToolTip.Tip="執行時自動捲動到目前執行的行；取消後行高亮照常移動，但不會捲動；勾選時立即捲到目前的行（選擇會記住）" />
                             <TextBlock DockPanel.Dock="Left" Classes="panelTitle" Text="{Binding DocumentName}" />
                             <!-- 窄的時候先截短快捷鍵提示，檔名保持完整 -->
                             <TextBlock VerticalAlignment="Center" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" Margin="12,0,0,0"

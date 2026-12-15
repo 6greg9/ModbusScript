@@ -56,6 +56,12 @@ public sealed partial class EditorViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private bool _followExecution = true;
 
+    /// <summary>打開「跟隨執行」時立即捲到目前執行（或暫停）的行，不用等下一行。</summary>
+    partial void OnFollowExecutionChanged(bool value)
+    {
+        if (value && Tracker.CurrentLine is { } line) Reveal(line);
+    }
+
     [ObservableProperty]
     private IReadOnlyList<Diagnostic> _diagnostics = [];
 

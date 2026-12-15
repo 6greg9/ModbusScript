@@ -39,8 +39,23 @@ public class FollowExecutionUiTests
         Assert.Empty(revealed);                                // 但不捲動
 
         vm.Editor.FollowExecution = true;
+        Assert.Equal([5], revealed);                           // 打開時立即捲到目前的行
         vm.ApplyBatch([Events.Enter(7)]);
-        Assert.Equal([7], revealed);
+        Assert.Equal([5, 7], revealed);
+
+        vm.Editor.FollowExecution = false;                     // 關掉不捲動
+        Assert.Equal([5, 7], revealed);
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task TurningOn_WhenNotRunning_DoesNotScroll() => OnDispatcher(s =>
+    {
+        using var vm = VmFixture.Create(s, settings: new FakeSettings(new AppSettings { FollowExecution = false })).Vm;
+        var revealed = new List<int>();
+        vm.Editor.RevealRequested += (_, line) => revealed.Add(line);
+        vm.Editor.FollowExecution = true;
+        Assert.Empty(revealed);
         return Task.CompletedTask;
     });
 

@@ -71,6 +71,7 @@ public sealed class ScriptEditor : ContentControl
         Editor.TextArea.TextEntered += OnTextEntered;
         Editor.TextArea.AddHandler(KeyDownEvent, OnPreviewKeyDown, RoutingStrategies.Tunnel);
         InputMethod = InputMethodSupport.Attach(Editor.TextArea);   // 顯示注音等輸入法組字中的文字
+        _ = new BraceCompletion(Editor.TextArea) { CompletionOpen = () => _completion is not null };   // 打 { 自動補上 }
         ApplyPalette(EditorPalette.Light);
         Editor.TextArea.ContextMenu = CreateContextMenu();
         Content = Editor;

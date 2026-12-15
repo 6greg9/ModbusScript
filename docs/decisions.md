@@ -1196,3 +1196,22 @@ D-053 在編輯器右邊留了一欄（約佔上方寬度的 2/5）給之後的�
 - 之後最可能放在右邊的是變數監看（暫停時列出目前看得到的變數與常數），到時候再另外決定。
 
 實作備註：`MainDockFactory` 拿掉 `Side` 面板與 `SideDock`，編輯器的 `DocumentDock` 和下方的 `ToolDock` 直接放在同一個垂直的 `ProportionalDock`（約 7 : 3）。測試改成檢查編輯器佔滿寬度、沒有保留欄；移動編輯器的測試改移到下方的分頁群組。截圖重新產生。
+
+**D-057 編輯器的 `#region` 摺疊**
+GUI 編輯器可以摺疊 `#region` / `#endregion` 包住的區段，和 Visual Studio 的 C# 相同。只做 `#region`，不摺 `{ }` 區塊。
+
+語法：標記是一般的註解，語言、CLI、formatter 都不認得它們，舊的 script 不受影響。
+
+- 一行去掉前面的空白後是 `#region 名稱`（或 `// #region 名稱`）開始，`#endregion`（或 `// #endregion`，後面可以有文字）結束。`#region` 後面要接空白或行尾：`#regions`、`#region1` 不算。行尾註解（`hr[0] = 1 // #region`）不算。
+- 可以巢狀，依出現順序配對。沒有配對的標記忽略，不產生區段，也不產生診斷（不改語言就沒有地方報）。
+- 摺起來時顯示區段名稱；沒有名稱時顯示 `#region`。
+
+行為：
+
+- 開檔、新檔時全部展開；摺疊狀態不記住（不寫檔、不寫 `settings.json`）。
+- 格式化（D-043）與復原格式化會整份換掉文字：區段數量不變時，依順序保留摺疊狀態。
+- 跳到藏起來的行（問題、輸出、封包雙擊，執行失敗時跳到錯誤行，「跟隨執行」捲動）時，展開藏住它的區段；停在藏起來的行（斷點、單步）時也展開。游標移進摺起來的區段時展開（AvaloniaEdit 內建）。
+- 摺起來的區段裡：有斷點時，那一行的斷點欄畫空心圓；有錯誤或警告時，區段名稱底下畫波浪線；執行中的行在裡面（沒有勾「跟隨執行」）時，行高亮、徽章與箭頭畫在摺起來的那一行。
+- 執行中（唯讀）仍可以摺疊 / 展開。
+
+實作備註：`ModScript.Ui.Core.Models.RegionScanner` 找出區段（純文字，不需要 parser）；`src/ModScript.Ui/Editor/RegionFolding.cs` 用 AvaloniaEdit 的 `FoldingManager`，文字改變後在下一個 dispatcher 週期重新掃描，`EditorViewModel.TextLoaded` 時清掉。摺疊欄的顏色用 `FoldingMargin` 的可繼承附加屬性設在 TextArea 上，跟著深淺色切換。測試：`RegionScannerTests`、`RegionFoldingUiTests`。

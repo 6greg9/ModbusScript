@@ -53,6 +53,10 @@ internal sealed class EditorPalette
     public required IBrush ErrorSquiggle { get; init; }
     public required IBrush WarningSquiggle { get; init; }
 
+    // #region 摺疊（D-057）
+    public required IBrush FoldMarker { get; init; }
+    public required IBrush FoldText { get; init; }
+
     /// <summary>xshd 的顏色（名稱 → #RRGGBB），載入語法定義時代入 $Name$。</summary>
     public required IReadOnlyDictionary<string, string> Syntax { get; init; }
 
@@ -95,6 +99,8 @@ internal sealed class EditorPalette
         WaitBadgeText = B(0x9A3412),
         ErrorSquiggle = B(0xDC2626),
         WarningSquiggle = B(0xD97706),
+        FoldMarker = B(0x9CA3AF),
+        FoldText = B(0x6B7280),
         Syntax = new Dictionary<string, string>
         {
             ["Comment"] = "#6A8759", ["String"] = "#A3501A", ["Interpolation"] = "#7A3E9D",
@@ -130,6 +136,8 @@ internal sealed class EditorPalette
         WaitBadgeText = B(0xFDBA74),
         ErrorSquiggle = B(0xF87171),
         WarningSquiggle = B(0xFBBF24),
+        FoldMarker = B(0x6B7280),
+        FoldText = B(0x9CA3AF),
         Syntax = new Dictionary<string, string>
         {
             ["Comment"] = "#6A9955", ["String"] = "#E0A47A", ["Interpolation"] = "#D197D9",
@@ -142,6 +150,7 @@ internal sealed class EditorPalette
 /// <summary>
 /// 行背景：執行中 / 等待 / 完成 / 失敗 / 停止；暫停行加藍色底與左側色條；
 /// 迴圈行在行尾顯示「第 N 圈」，重試過的 try 行顯示「重試 N 次」，wait 行顯示輪詢次數與最後值。
+/// 執行中的行在摺起來的區段裡時，改畫在摺起來的那一行（D-057）。
 /// </summary>
 internal sealed class LineStateRenderer(EditorViewModel vm, Func<EditorPalette> palette) : IBackgroundRenderer
 {
@@ -155,7 +164,7 @@ internal sealed class LineStateRenderer(EditorViewModel vm, Func<EditorPalette> 
 
         foreach (var visual in textView.VisualLines)
         {
-            var line = visual.FirstDocumentLine.LineNumber;
+            var line = VisibleLine(visual, t);
             var top = visual.VisualTop - textView.VerticalOffset;
             var rect = new Rect(0, top, width, visual.Height);
 
@@ -192,20 +201,42 @@ internal sealed class LineStateRenderer(EditorViewModel vm, Func<EditorPalette> 
             dc.DrawText(text, new Point(x, y + 1));
         }
     }
+
+    /// <summary>
+    /// 這一個畫面行代表的程式行：一般是第一行；摺起來的區段裡有暫停或執行中的行時是那一行（D-057）。
+    /// </summary>
+    internal static int VisibleLine(VisualLine visual, LineStateTracker t)
+    {
+        int first = visual.FirstDocumentLine.LineNumber, last = visual.LastDocumentLine.LineNumber;
+        if (last > first)
+        {
+            if (t.PausedLine is { } p && p > first && p <= last) return p;
+            if (t.CurrentLine is { } c && c > first && c <= last) return c;
+        }
+        return first;
+    }
 }
 
-/// <summary>靜態檢查結果的波浪底線。</summary>
-internal sealed class DiagnosticRenderer(EditorViewModel vm, Func<EditorPalette> palette) : IBackgroundRenderer
+/// <summary>靜態檢查結果的波浪底線。問題在摺起來的區段裡時，畫在區段名稱底下（D-057）。</summary>
+internal sealed class DiagnosticRenderer(EditorViewModel vm, Func<EditorPalette> palette,
+    Func<int, AvaloniaEdit.Folding.FoldingSection?> hiddenBy) : IBackgroundRenderer
 {
     public KnownLayer Layer => KnownLayer.Selection;
 
     public void Draw(TextView textView, DrawingContext dc)
     {
+        FoldSquiggles = 0;
         if (!textView.VisualLinesValid || vm.Diagnostics.Count == 0) return;
         var doc = textView.Document;
+        var folds = new Dictionary<AvaloniaEdit.Folding.FoldingSection, bool>();   // 摺起來的區段 → 裡面有沒有錯誤
         foreach (var d in vm.Diagnostics)
         {
             if (d.Span.StartLine < 1 || d.Span.StartLine > doc.LineCount) continue;
+            if (hiddenBy(d.Span.StartLine) is { } fold)
+            {
+                folds[fold] = (folds.TryGetValue(fold, out var e) && e) || d.IsError;
+                continue;
+            }
             var line = doc.GetLineByNumber(d.Span.StartLine);
             var start = line.Offset + Math.Clamp(d.Span.StartCol - 1, 0, line.Length);
             var endLine = doc.GetLineByNumber(Math.Clamp(d.Span.EndLine, d.Span.StartLine, doc.LineCount));
@@ -215,30 +246,43 @@ internal sealed class DiagnosticRenderer(EditorViewModel vm, Func<EditorPalette>
             if (end <= start) end = Math.Min(start + 1, line.EndOffset);
             if (end <= start) { start = Math.Max(line.Offset, start - 1); end = start + 1; }
 
-            var pen = new Pen(d.IsError ? palette().ErrorSquiggle : palette().WarningSquiggle, 1.2);
             var segment = new AvaloniaEdit.Document.TextSegment { StartOffset = start, EndOffset = Math.Min(end, doc.TextLength) };
-            foreach (var r in BackgroundGeometryBuilder.GetRectsForSegment(textView, segment))
+            Squiggle(textView, dc, segment, d.IsError);
+        }
+        foreach (var (fold, isError) in folds) Squiggle(textView, dc, fold, isError);
+        FoldSquiggles = folds.Count;
+    }
+
+    private void Squiggle(TextView textView, DrawingContext dc, AvaloniaEdit.Document.ISegment segment, bool isError)
+    {
+        var pen = new Pen(isError ? palette().ErrorSquiggle : palette().WarningSquiggle, 1.2);
+        foreach (var r in BackgroundGeometryBuilder.GetRectsForSegment(textView, segment))
+        {
+            var geo = new StreamGeometry();
+            using (var ctx = geo.Open())
             {
-                var geo = new StreamGeometry();
-                using (var ctx = geo.Open())
+                double y = r.Bottom - 1.5;
+                ctx.BeginFigure(new Point(r.Left, y), false);
+                bool up = true;
+                for (double x = r.Left + 2; x <= r.Right + 0.1; x += 2)
                 {
-                    double y = r.Bottom - 1.5;
-                    ctx.BeginFigure(new Point(r.Left, y), false);
-                    bool up = true;
-                    for (double x = r.Left + 2; x <= r.Right + 0.1; x += 2)
-                    {
-                        ctx.LineTo(new Point(x, up ? y - 2 : y));
-                        up = !up;
-                    }
-                    ctx.EndFigure(false);
+                    ctx.LineTo(new Point(x, up ? y - 2 : y));
+                    up = !up;
                 }
-                dc.DrawGeometry(null, pen, geo);
+                ctx.EndFigure(false);
             }
+            dc.DrawGeometry(null, pen, geo);
         }
     }
+
+    /// <summary>上一次畫出的摺疊區段底線數（測試用）。</summary>
+    internal int FoldSquiggles { get; private set; }
 }
 
-/// <summary>斷點與目前位置的 margin：點擊切換斷點；紅點為斷點，箭頭為目前 / 暫停的行。</summary>
+/// <summary>
+/// 斷點與目前位置的 margin：點擊切換斷點；紅點為斷點，箭頭為目前 / 暫停的行。
+/// 摺起來的區段裡有斷點時畫空心圓，執行中的行在裡面時箭頭畫在摺起來的那一行（D-057）。
+/// </summary>
 internal sealed class BreakpointMargin : AbstractMargin
 {
     private readonly EditorViewModel _vm;
@@ -276,13 +320,16 @@ internal sealed class BreakpointMargin : AbstractMargin
 
         foreach (var visual in tv.VisualLines)
         {
-            var line = visual.FirstDocumentLine.LineNumber;
+            var first = visual.FirstDocumentLine.LineNumber;
+            var line = LineStateRenderer.VisibleLine(visual, t);
             var top = visual.VisualTop - tv.VerticalOffset;
             var cy = top + visual.Height / 2;
             var r = Math.Min(6, visual.Height / 2 - 2);
 
-            if (bps.Contains(line))
+            if (bps.Contains(first))
                 dc.DrawEllipse(palette().Breakpoint, ring, new Point(MarginWidth / 2, cy), r, r);
+            else if (bps.Any(b => b > first && b <= visual.LastDocumentLine.LineNumber))
+                dc.DrawEllipse(null, new Pen(palette().Breakpoint, 1.5), new Point(MarginWidth / 2, cy), r - 1, r - 1);
 
             IBrush? arrow = t.PausedLine == line ? palette().PausedBar
                 : t.CurrentLine == line ? palette().CurrentArrow : null;

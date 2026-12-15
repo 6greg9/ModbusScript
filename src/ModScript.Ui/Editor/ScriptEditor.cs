@@ -8,6 +8,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using System.Xml;
 using AvaloniaEdit;
+using AvaloniaEdit.Folding;
 using AvaloniaEdit.Highlighting;
 using AvaloniaEdit.Highlighting.Xshd;
 using ModScript.Language.Completion;
@@ -41,6 +42,7 @@ public sealed class ScriptEditor : ContentControl
     private BreakpointMargin? _margin;
     private LineStateRenderer? _lineRenderer;
     private DiagnosticRenderer? _diagRenderer;
+    private RegionFolding? _folding;
     private bool _redrawQueued;
     private EditorPalette _palette = EditorPalette.Light;
 
@@ -191,6 +193,12 @@ public sealed class ScriptEditor : ContentControl
         area.SelectionBrush = p.Selection;
         area.SelectionForeground = null;
         area.Caret.CaretBrush = p.Caret;
+        // 摺疊欄與摺起來的區段名稱（FoldingMargin 的顏色是可繼承的附加屬性；區段名稱的顏色是靜態的）
+        area.SetValue(FoldingMargin.FoldingMarkerBrushProperty, p.FoldMarker);
+        area.SetValue(FoldingMargin.FoldingMarkerBackgroundBrushProperty, p.Background);
+        area.SetValue(FoldingMargin.SelectedFoldingMarkerBrushProperty, p.Foreground);
+        area.SetValue(FoldingMargin.SelectedFoldingMarkerBackgroundBrushProperty, p.Background);
+        FoldingElementGenerator.TextBrush = p.FoldText;
         OnVisualsChanged(this, EventArgs.Empty);
     }
 
@@ -205,6 +213,12 @@ public sealed class ScriptEditor : ContentControl
     public int CaretLine => Editor.TextArea.Caret.Line;
     public int CaretColumn => Editor.TextArea.Caret.Column;
 
+    /// <summary>#region 摺疊（測試用）。</summary>
+    internal RegionFolding? Folding => _folding;
+
+    /// <summary>錯誤底線（測試用）。</summary>
+    internal DiagnosticRenderer? DiagnosticLayer => _diagRenderer;
+
     private void Attach(EditorViewModel? old, EditorViewModel? vm)
     {
         var area = Editor.TextArea;
@@ -216,15 +230,18 @@ public sealed class ScriptEditor : ContentControl
             if (_margin is not null) area.LeftMargins.Remove(_margin);
             if (_lineRenderer is not null) area.TextView.BackgroundRenderers.Remove(_lineRenderer);
             if (_diagRenderer is not null) area.TextView.BackgroundRenderers.Remove(_diagRenderer);
+            _folding?.Dispose();   // FoldingManager 只對目前的文件有效，換文件前先拿掉
+            _folding = null;
         }
         if (vm is null) return;
 
         Editor.Document = vm.Document;
         Editor.IsReadOnly = vm.IsReadOnly;
+        _folding = new RegionFolding(area, vm);
         _margin = new BreakpointMargin(vm, () => _palette);
         area.LeftMargins.Insert(0, _margin);
         _lineRenderer = new LineStateRenderer(vm, () => _palette);
-        _diagRenderer = new DiagnosticRenderer(vm, () => _palette);
+        _diagRenderer = new DiagnosticRenderer(vm, () => _palette, line => _folding?.HiddenBy(line));
         area.TextView.BackgroundRenderers.Add(_lineRenderer);
         area.TextView.BackgroundRenderers.Add(_diagRenderer);
 
@@ -252,6 +269,7 @@ public sealed class ScriptEditor : ContentControl
         Dispatcher.UIThread.Post(() =>
         {
             _redrawQueued = false;
+            if (ViewModel?.Tracker.PausedLine is { } paused) _folding?.Reveal(paused);   // 停在摺起來的區段裡：展開
             var area = Editor.TextArea;
             area.TextView.InvalidateVisual();
             foreach (var layer in area.TextView.Layers) layer.InvalidateVisual();
@@ -262,6 +280,7 @@ public sealed class ScriptEditor : ContentControl
     private void OnRevealRequested(object? sender, int line)
     {
         if (line < 1 || line > Editor.Document.LineCount) return;
+        _folding?.Reveal(line);
         Editor.ScrollTo(line, 1);
         if (Editor.IsReadOnly) return;   // 執行中只捲動，不移動游標（避免跟著跳）
         Editor.TextArea.Caret.Line = line;

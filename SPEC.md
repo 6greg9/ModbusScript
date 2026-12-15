@@ -501,7 +501,7 @@ modscript run script.mbs [--trace]    # 執行；--trace 顯示行號與封包
 - 結束代碼：0 Completed、1 Failed、2 Stopped、3 靜態檢查錯誤。
 
 ### M6：GUI（Avalonia UI，見 docs/decisions.md D-048）
-- 程式碼編輯區：逐行高亮（執行中、等待、完成、失敗）、行號區點擊設定斷點、迴圈行顯示迭代次數。
+- 程式碼編輯區：逐行高亮（執行中、等待、完成、失敗）、行號區點擊設定斷點、迴圈行顯示迭代次數；`#region` / `#endregion` 註解標出的區段可以摺疊（D-057）。
 - 控制列：Run / Step / Pause / Stop；有副程式時另有 Step Into / Step Out（D-051）。
 - 封包面板：依行號分組；`wait` 的輪詢封包收合成「×N，最後值」。
 - 效能：高亮更新節流至約 30 Hz；封包與 log 用 ring buffer（預設各 10,000 筆）。

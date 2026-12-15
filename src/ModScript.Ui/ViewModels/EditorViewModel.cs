@@ -130,7 +130,11 @@ public sealed partial class EditorViewModel : ObservableObject, IDisposable
         Document.UndoStack.ClearAll();
         Tracker.Reset(null);
         RaiseBreakpointsChanged();
+        TextLoaded?.Invoke(this, EventArgs.Empty);
     }
+
+    /// <summary>開檔、新檔換上新的文字之後（編輯器用來重設摺疊等檢視狀態）。</summary>
+    public event EventHandler? TextLoaded;
 
     /// <summary>
     /// 格式化目前的文字（D-043）。整份文字以一次取代完成（一次 Ctrl+Z 即可復原），

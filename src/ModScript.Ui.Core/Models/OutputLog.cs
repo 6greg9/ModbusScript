@@ -88,10 +88,13 @@ public sealed class OutputLog
     public static string Describe(Diagnostic? d) => d is null ? "" : $"{d.Code} {d.Message}{ModScript.Runtime.Logging.RunLogFormatter.CallPathSuffix(d)}";
 
     /// <summary>匯出用的文字：每筆一行（時間、行號、訊息），CRLF。</summary>
-    public string ToText()
+    public string ToText() => ToText(Entries);
+
+    /// <summary>匯出與複製用的文字：每筆一行「時間  行號  訊息」，多行訊息縮排對齊；換行用 CRLF。</summary>
+    public static string ToText(IEnumerable<OutputEntry> entries)
     {
         var sb = new System.Text.StringBuilder();
-        foreach (var e in Entries)
+        foreach (var e in entries)
         {
             sb.Append(e.TimeText).Append("  ").Append(e.LineText.PadRight(6)).Append(e.Message.Replace("\n", "\r\n" + new string(' ', e.TimeText.Length + 8)));
             sb.Append("\r\n");

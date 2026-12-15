@@ -79,6 +79,11 @@ public sealed record ProblemItem(Severity Severity, string Code, string Message,
 {
     public string Location => $"{Line}:{Column}";
     public bool IsError => Severity == Severity.Error;
+
+    /// <summary>複製用的文字，和 CLI 的診斷同一種寫法：(行,欄): error MS1101: 訊息。</summary>
+    public string ToText() => $"({Line},{Column}): {(IsError ? "error" : Severity == Severity.Warning ? "warning" : "info")} {Code}: {Message}";
+
+    public static string ToText(IEnumerable<ProblemItem> items) => string.Concat(items.Select(i => i.ToText() + "\r\n"));
 }
 
 /// <summary>問題面板：靜態檢查結果。</summary>

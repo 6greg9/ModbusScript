@@ -69,7 +69,37 @@ public sealed class ScriptEditor : ContentControl
         Editor.TextArea.TextEntered += OnTextEntered;
         Editor.TextArea.AddHandler(KeyDownEvent, OnPreviewKeyDown, RoutingStrategies.Tunnel);
         ApplyPalette(EditorPalette.Light);
+        Editor.TextArea.ContextMenu = CreateContextMenu();
         Content = Editor;
+    }
+
+    // ───────────── 右鍵選單 ─────────────
+
+    /// <summary>剪下 / 複製 / 貼上 / 全選與切換斷點。執行中（唯讀）只能複製與全選。</summary>
+    private ContextMenu CreateContextMenu()
+    {
+        MenuItem Item(string header, string? gesture, Action action)
+        {
+            var item = new MenuItem { Header = header, InputGesture = gesture is null ? null : KeyGesture.Parse(gesture) };
+            item.Click += (_, _) => action();
+            return item;
+        }
+
+        var cut = Item("剪下", "Ctrl+X", () => Editor.Cut());
+        var copy = Item("複製", "Ctrl+C", () => Editor.Copy());
+        var paste = Item("貼上", "Ctrl+V", () => Editor.Paste());
+        var selectAll = Item("全選", "Ctrl+A", () => Editor.SelectAll());
+        var breakpoint = Item("切換斷點", "F9", ToggleBreakpointAtCaret);
+        var menu = new ContextMenu { ItemsSource = new object[] { cut, copy, paste, new Separator(), selectAll, new Separator(), breakpoint } };
+        void Refresh()
+        {
+            _completion?.Hide();
+            cut.IsEnabled = paste.IsEnabled = !Editor.IsReadOnly;
+            breakpoint.IsEnabled = ViewModel is not null;
+        }
+        menu.Opening += (_, _) => Refresh();   // 右鍵開啟
+        menu.Opened += (_, _) => Refresh();    // 程式呼叫 Open() 時沒有 Opening
+        return menu;
     }
 
     // ───────────── 自動完成（D-045） ─────────────

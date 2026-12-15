@@ -11,7 +11,13 @@ public partial class OutputPane : UserControl
 {
     private PaneScroll? _scroll;
 
-    public OutputPane() => InitializeComponent();
+    public OutputPane()
+    {
+        InitializeComponent();
+        Copy = ListCopy.Attach(OutputList, items => OutputLog.ToText(items.Cast<OutputEntry>()));
+    }
+
+    internal ListCopy Copy { get; }
 
     private MainViewModel? ViewModel => DataContext as MainViewModel;
 
@@ -30,7 +36,7 @@ public partial class OutputPane : UserControl
 
     private void OnOutputDoubleTapped(object? sender, TappedEventArgs e)
     {
-        if (OutputList.SelectedItem is OutputEntry entry) ViewModel?.Output.GoToCommand.Execute(entry);
+        if ((e.Source as Control)?.DataContext is OutputEntry entry) ViewModel?.Output.GoToCommand.Execute(entry);
     }
 }
 
@@ -38,7 +44,13 @@ public partial class PacketsPane : UserControl
 {
     private PaneScroll? _scroll;
 
-    public PacketsPane() => InitializeComponent();
+    public PacketsPane()
+    {
+        InitializeComponent();
+        Copy = ListCopy.Attach(PacketList, items => PacketGroup.ToText(items.Cast<PacketGroup>()));
+    }
+
+    internal ListCopy Copy { get; }
 
     private MainViewModel? ViewModel => DataContext as MainViewModel;
 
@@ -64,10 +76,16 @@ public partial class PacketsPane : UserControl
 
 public partial class ProblemsPane : UserControl
 {
-    public ProblemsPane() => InitializeComponent();
+    public ProblemsPane()
+    {
+        InitializeComponent();
+        Copy = ListCopy.Attach(ProblemList, items => ProblemItem.ToText(items.Cast<ProblemItem>()));
+    }
+
+    internal ListCopy Copy { get; }
 
     private void OnProblemDoubleTapped(object? sender, TappedEventArgs e)
     {
-        if (ProblemList.SelectedItem is ProblemItem item) (DataContext as MainViewModel)?.Problems.GoToCommand.Execute(item);
+        if ((e.Source as Control)?.DataContext is ProblemItem item) (DataContext as MainViewModel)?.Problems.GoToCommand.Execute(item);
     }
 }

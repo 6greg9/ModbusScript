@@ -96,6 +96,27 @@ public sealed partial class PacketGroup : ObservableObject
     public bool ShowTransactions => !IsWait || IsExpanded;
 
     public string Summary => IsWait ? $"×{PollCount}，最後值 {LastValue}" + (Held is { } h ? $"，{h}" : "") : "";
+
+    /// <summary>
+    /// 複製用的文字：第一行「L行號  時間  原始碼  摘要」，下面每個交易一組 TX / RX（含收合中的輪詢封包）。換行用 CRLF。
+    /// </summary>
+    public string ToText()
+    {
+        var sb = new System.Text.StringBuilder();
+        sb.Append('L').Append(Line).Append("  ").Append(TimeText).Append("  ").Append(LineText);
+        if (Summary.Length > 0) sb.Append("  ").Append(Summary);
+        sb.Append("\r\n");
+        foreach (var t in Transactions)
+        {
+            sb.Append("    TX ").Append(t.TxHex);
+            if (t.HasDevice) sb.Append("  ").Append(t.DeviceText);
+            sb.Append("\r\n");
+            if (t.HasRx) sb.Append("    RX ").Append(t.RxHex).Append("  (").Append(t.ElapsedText).Append(")\r\n");
+        }
+        return sb.ToString();
+    }
+
+    public static string ToText(IEnumerable<PacketGroup> groups) => string.Concat(groups.Select(g => g.ToText()));
 }
 
 /// <summary>

@@ -3,6 +3,7 @@ using ModScript.Runtime.Transport;
 using ModScript.Ui.Core.Models;
 using ModScript.Ui.Core.Services;
 using ModScript.Ui.Infrastructure;
+using ModScript.Ui.ViewModels;
 using static ModScript.Ui.Tests.TestSupport;
 
 namespace ModScript.Ui.Tests;
@@ -117,7 +118,7 @@ public class MainViewModelTests
         vm.Editor.Load("delay 5\nhr[0] = x");
         await vm.RunCommand.Execute();
         Assert.Equal(RunState.Idle, vm.RunState);
-        Assert.Equal(1, vm.SelectedBottomTab);
+        Assert.Equal(MainViewModel.ProblemsTab, vm.SelectedBottomTab);
         Assert.Equal(3, vm.Problems.ErrorCount);   // MS1109、MS1101、MS1108
         Assert.Contains("3 錯誤", vm.Problems.Header);
         Assert.Contains(vm.Output.Entries, e => e.Kind == OutputKind.Error && e.Message.Contains("靜態檢查失敗"));
@@ -316,7 +317,7 @@ public class MainViewModelTests
         vm.Editor.Load("let a=1\nloop { delay 1s }\n");
         vm.FormatCommand.Execute(null);
         Assert.Equal("let a=1\nloop { delay 1s }\n", vm.Editor.Document.Text);
-        Assert.Equal(1, vm.SelectedBottomTab);
+        Assert.Equal(MainViewModel.ProblemsTab, vm.SelectedBottomTab);
         Assert.True(vm.Problems.ErrorCount > 0);
         Assert.Contains("無法格式化", vm.StatusText);
         return Task.CompletedTask;

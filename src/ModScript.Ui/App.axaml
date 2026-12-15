@@ -13,6 +13,7 @@
     </Application.Resources>
     <Application.Styles>
         <FluentTheme />
+        <DockFluentTheme />
         <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml" />
         <StyleInclude Source="/Themes/Theme.axaml" />
     </Application.Styles>

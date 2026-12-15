@@ -38,7 +38,7 @@ public class FollowExecutionUiTests
         try
         {
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-            var check = window.FindControl<CheckBox>("ShowDoneLinesCheck")!;
+            var check = await Find<CheckBox>(window, "ShowDoneLinesCheck");
             Assert.True(check.IsVisible);
             Assert.True(check.IsChecked);
             check.IsChecked = false;
@@ -110,7 +110,7 @@ public class FollowExecutionUiTests
         try
         {
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-            var check = window.FindControl<CheckBox>("FollowExecutionCheck")!;
+            var check = await Find<CheckBox>(window, "FollowExecutionCheck");
             Assert.True(check.IsVisible);
             Assert.True(check.IsChecked);
             check.IsChecked = false;

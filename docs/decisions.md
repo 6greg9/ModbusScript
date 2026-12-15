@@ -1097,3 +1097,42 @@ wait cond [for T] [every T] [timeout T] [else fail "msg"]
 - `elapsed` 用 Interpreter 既有的 `_clock`（`RunAsync` 開始時啟動的 `Stopwatch`），捨去到整數毫秒。
 - `wait … for`：`trueSince` 記下這一段連續成立從何時開始（`wait` 自己的 `Stopwatch` 時間，取每次輪詢**讀取之前**的時間，第一次輪詢算 0，和 `timeout` 同一個起點；取讀取之後的話，第一次讀取較慢時 `for T timeout T` 會差一點點而逾時），不成立就清掉；下一次等待取 `every`、到期剩餘時間、逾時剩餘時間三者最小的。`for` 是 0 或負值時等同沒寫。
 - 測試：`tests/ModScript.Language.Tests/TimeLanguageTests.cs`（語法、型別、MS1109、MS1126、自動完成）、`tests/ModScript.Runtime.Tests/TimeTests.cs`（`elapsed`、Duration ÷ Duration、`wait … for` 的重新計時與逾時訊息、trace）、`tests/ModScript.Ui.Tests/TimeUiTests.cs`（行狀態與封包面板的「已成立」）。
+
+## GUI 版面
+
+**D-053 封包面板移到下方分頁**
+原本封包面板在編輯器右邊（佔約 2/5 寬），輸出與問題在下方分頁。改成封包成為下方的第二個分頁：「輸出 · 封包 · 問題」，下方區塊佔滿整個寬度。編輯器右邊仍保留一欄（可拖曳分隔線調整寬度），目前是空的，留給之後規劃的功能。
+
+理由：
+
+- 封包、輸出、問題都是「執行或檢查的結果」，放在同一個區塊切換，比分在兩處好找；封包放在全寬的下方區塊，長的 TX/RX 行比較不會被截斷。
+- 左右兩欄的版面保留：右邊那一欄之後要放其他功能，先留位置，之後加功能時版面不用再大改。
+- 代價：輸出和封包不能同時看。執行開始時照舊切到「輸出」；要看封包時切到「封包」分頁。
+
+實作備註：
+
+- 分頁索引用 `MainViewModel.OutputTab`、`PacketsTab`、`ProblemsTab`；靜態檢查或格式化失敗時切到「問題」。
+- 分頁沒顯示時新增的項目不會捲動；切到「輸出」或「封包」時捲到最新一筆（封包要「自動捲動」勾選）。
+- 下方區塊預設約佔 3/10 高度；版面由 D-054 的 Dock 建立。
+- snapshot 模式（D-038）加上 `--tab output|packets|problems`；`docs/images/` 的截圖重新產生。
+- 測試：`tests/ModScript.Ui.Tests/MainWindowTests.cs`（右邊保留欄與封包分頁的位置、切換分頁時捲到最新一筆）、`MainViewModelTests.cs`（切到「問題」分頁）。
+
+**D-054 主要區域改用 Dock 停靠版面**
+主要區域（編輯器、右邊保留欄、下方「輸出 · 封包 · 問題」）改用 [Dock](https://github.com/wieslawsoltes/Dock)（`Dock.Avalonia`、`Dock.Model.Mvvm`、`Dock.Avalonia.Themes.Fluent`，12.2.0，MIT）排版，取代原本的 Grid + GridSplitter + TabControl。版面和 D-053 相同。
+
+理由：
+
+- 右邊保留欄之後要放更多面板；用 Dock 之後，新增面板只要多一個 dockable，面板可以拖曳到其他位置停靠，不用每次改 Grid。
+- 套件相容：要求 Avalonia ≥ 12.2.0、CommunityToolkit.Mvvm ≥ 8.4.0，和專案相同。**不用 `Dock.Model.ReactiveUI`**：它依賴 ReactiveUI 28，和專案的 20.2 衝突。
+- 外觀用 Dock 的 Fluent 主題原樣（`<DockFluentTheme />`），不對應我們的顏色：分頁、標題列和分隔線的配色和工具列、編輯器標題列不完全一致，可以接受，也省掉兩份顏色同步。深淺色跟著 `RequestedThemeVariant` 切換。
+- 代價：Dock 大約每月發 2–3 版、主要一人維護，升 Avalonia 要等它跟上；工具分頁固定在面板底部（Dock 的範本寫死，樣式蓋不掉）。
+
+範圍（先不做）：浮動視窗、釘選 / 自動隱藏、關閉面板、儲存與還原版面。所有面板都設 `CanFloat`、`CanPin`、`CanClose` 為 false；這些功能要開放時再另外評估（Dock 有幾個相關的已知問題：版面序列化產生器、還原後自動隱藏分頁不顯示、浮動視窗不會關）。
+
+實作備註：
+
+- `src/ModScript.Ui/Docking/MainDock.cs`：`MainDockFactory` 建立版面，並雙向同步 `MainViewModel.SelectedBottomTab` 和目前開著的下方面板、檔名與問題數到分頁標題。`PaneViewLocator` 把面板對應到 `Views/Panes/` 的畫面；面板的 DataContext 是 `MainViewModel`，綁定和原本相同。
+- 右邊保留欄的 `ToolDock` 用 `GripMode.Hidden`，不顯示標題列。
+- 清單面板掛上視覺樹時捲到最新一筆（`PaneScroll`）：Dock 切換分頁時會重新掛上面板，所以不需要分頁切換事件。
+- 編輯器面板掛上時才接上 `EditorViewModel`，並告訴主視窗目前的編輯器（F9、Ctrl+Shift+F、狀態列游標位置用）。Dock 移動編輯器時沿用同一個控制項。快捷鍵仍掛在主視窗。
+- 測試：面板在 Dock 的範本裡、而且延後建立，不能用 `window.FindControl`；用 `TestSupport.Find<T>` 在視覺樹裡等到控制項出現。`MainWindowTests.EditorMovedToAnotherDock_KeepsEditorBehavior` 用 Dock 的 API 把編輯器移到右邊那一欄，確認 F9 與游標位置仍正常。`ThemeTests` 檢查 `Views/Panes/` 用到的 `DynamicResource` 都在色彩字典裡。

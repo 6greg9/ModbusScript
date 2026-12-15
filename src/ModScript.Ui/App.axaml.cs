@@ -18,7 +18,7 @@ namespace ModScript.Ui;
 /// <summary>
 /// 組裝（composition root）。用法：
 ///   ModScript.Ui.exe [script.mbs]
-///   ModScript.Ui.exe --snapshot out.png [--open script.mbs] [--sim] [--run|--step] [--break N]... [--after ms] [--size WxH] [--theme light|dark|system]
+///   ModScript.Ui.exe --snapshot out.png [--open script.mbs] [--sim] [--run|--step] [--break N]... [--after ms] [--size WxH] [--theme light|dark|system] [--tab output|packets|problems]
 /// --snapshot 會把視窗畫成 PNG 後結束（用來檢查版面）。
 /// </summary>
 public partial class App : Application
@@ -107,6 +107,11 @@ public partial class App : Application
             if (opts.Run) await vm.RunCommand.Execute();
             if (opts.Step) await vm.StepCommand.Execute();
             await Task.Delay(opts.AfterMs);
+            if (opts.Tab is { } tab)
+            {
+                vm.SelectedBottomTab = tab;
+                await Task.Delay(300);   // Dock 延後建立面板，面板掛上後才捲到最新一筆（D-054）
+            }
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             window.UpdateLayout();
 
@@ -131,7 +136,7 @@ public partial class App : Application
     }
 
     private sealed record SnapshotOptions(string? Snapshot, string? Open, bool Simulator, bool Run, bool Step,
-        IReadOnlyList<int> Breakpoints, int AfterMs, int Width, int Height, AppThemeMode? Theme)
+        IReadOnlyList<int> Breakpoints, int AfterMs, int Width, int Height, AppThemeMode? Theme, int? Tab)
     {
         public static SnapshotOptions Parse(string[] args)
         {
@@ -140,6 +145,7 @@ public partial class App : Application
             var bps = new List<int>();
             int after = 1500, w = 1440, h = 900;
             AppThemeMode? theme = null;
+            int? tab = null;
             for (int i = 0; i < args.Length; i++)
             {
                 switch (args[i])
@@ -148,6 +154,15 @@ public partial class App : Application
                     case "--open": open = args[++i]; break;
                     case "--sim": sim = true; break;
                     case "--theme": theme = Enum.Parse<AppThemeMode>(args[++i], ignoreCase: true); break;
+                    case "--tab":
+                        tab = args[++i] switch
+                        {
+                            "output" => MainViewModel.OutputTab,
+                            "packets" => MainViewModel.PacketsTab,
+                            "problems" => MainViewModel.ProblemsTab,
+                            var t => throw new ArgumentException($"--tab 必須是 output、packets 或 problems，這裡是 {t}"),
+                        };
+                        break;
                     case "--run": run = true; break;
                     case "--step": step = true; break;
                     case "--break": bps.Add(int.Parse(args[++i])); break;
@@ -161,7 +176,7 @@ public partial class App : Application
                         break;
                 }
             }
-            return new SnapshotOptions(snapshot, open, sim, run, step, bps, after, w, h, theme);
+            return new SnapshotOptions(snapshot, open, sim, run, step, bps, after, w, h, theme, tab);
         }
     }
 }

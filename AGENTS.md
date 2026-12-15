@@ -39,8 +39,8 @@ dotnet test ModScript.slnx
 | `src/ModScript.Runtime` | Interpreter、ExecutionControl、事件、RegisterCodec、NModbus / Fake transport | 所有 I/O 與等待都接受 CancellationToken |
 | `src/ModScript.Cli` | `modscript check / run / fmt` | 結束代碼 0/1/2/3/4 固定 |
 | `src/ModScript.Ui.Core` | GUI 的 service 層與彙整模型 | 不可依賴桌面 UI 框架；業務邏輯放這裡 |
-| `src/ModScript.Ui` | Avalonia UI：ViewModel、View、AvaloniaEdit、DI | CommunityToolkit.Mvvm 管屬性與簡單命令，ReactiveUI 管執行命令與事件流；顏色一律 `DynamicResource` |
-| `tests/` | xUnit | GUI 測試用 `TestSupport.OnDispatcher` 在 Avalonia Headless 的 UI 執行緒上跑 |
+| `src/ModScript.Ui` | Avalonia UI：ViewModel、View、AvaloniaEdit、DI；主要區域用 Dock 停靠版面（`Docking/`、`Views/Panes/`，D-054） | CommunityToolkit.Mvvm 管屬性與簡單命令，ReactiveUI 管執行命令與事件流；顏色一律 `DynamicResource`；不要加 `Dock.Model.ReactiveUI`（ReactiveUI 版本衝突） |
+| `tests/` | xUnit | GUI 測試用 `TestSupport.OnDispatcher` 在 Avalonia Headless 的 UI 執行緒上跑；面板裡的控制項用 `TestSupport.Find<T>` 找（不是 `window.FindControl`） |
 | `skills/modscript/` | 給 agent 的 ModScript skill | `.claude/skills/modscript/` 只是入口 stub |
 | `docs/wiki/` | 給人看的入門教學 | ` ```mbs ` 範例和 skill 文件一樣有測試檢查；語言行為改變時一起更新 |
 | `examples/` | 範例腳本 | 全部必須通過 `check`，且是 `fmt` 後的樣子 |

@@ -1,11 +1,11 @@
-using System.Collections.Specialized;
 using System.Windows.Input;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
-using ModScript.Ui.Core.Models;
+using ModScript.Ui.Docking;
 using ModScript.Ui.ViewModels;
+using ModScript.Ui.Views.Panes;
 
 namespace ModScript.Ui.Views;
 
@@ -14,80 +14,66 @@ public partial class MainWindow : Window
     private MainViewModel? ViewModel => DataContext as MainViewModel;
     private bool _closeConfirmed;
     private bool _confirmingClose;
-    private readonly HashSet<ListBox> _pendingScrolls = [];
+    private MainDockFactory? _dock;
+    private IDisposable? _dockBinding;
 
     public MainWindow()
     {
         InitializeComponent();
 
-        KeyBindings.Add(new KeyBinding { Command = new ActionCommand(ScriptEditor.ToggleBreakpointAtCaret), Gesture = new KeyGesture(Key.F9) });
+        KeyBindings.Add(new KeyBinding { Command = new ActionCommand(() => ActiveEditor?.Editor.ToggleBreakpointAtCaret()), Gesture = new KeyGesture(Key.F9) });
         KeyBindings.Add(new KeyBinding { Command = new ActionCommand(FormatAtCaret), Gesture = new KeyGesture(Key.F, KeyModifiers.Control | KeyModifiers.Shift) });
-        ScriptEditor.CaretMoved += (_, _) => CaretText.Text = $"行 {ScriptEditor.CaretLine}，欄 {ScriptEditor.CaretColumn}";
-        Loaded += (_, _) => ScriptEditor.Editor.TextArea.Focus();
+        Loaded += (_, _) => ActiveEditor?.Editor.Editor.TextArea.Focus();
     }
 
     public MainWindow(MainViewModel vm) : this()
     {
         DataContext = vm;
-        ((INotifyCollectionChanged)vm.Packets.Groups).CollectionChanged += OnPacketsChanged;
-        ((INotifyCollectionChanged)vm.Output.Entries).CollectionChanged += OnOutputChanged;
-        Closed += (_, _) =>
-        {
-            ((INotifyCollectionChanged)vm.Packets.Groups).CollectionChanged -= OnPacketsChanged;
-            ((INotifyCollectionChanged)vm.Output.Entries).CollectionChanged -= OnOutputChanged;
-            ScriptEditor.ViewModel = null;
-        };
+        _dock = new MainDockFactory(vm);
+        var layout = _dock.CreateLayout();
+        _dock.InitLayout(layout);
+        MainDock.Factory = _dock;
+        MainDock.Layout = layout;
+        _dockBinding = _dock.Bind();
+        Closed += (_, _) => _dockBinding?.Dispose();
     }
 
-    private void OnOutputChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    /// <summary>停靠版面（測試用）。</summary>
+    internal MainDockFactory? Dock => _dock;
+
+    /// <summary>目前顯示中的編輯器面板；Dock 移動面板時會換成新的一個。</summary>
+    internal EditorPane? ActiveEditor { get; private set; }
+
+    internal void AttachEditor(EditorPane pane)
     {
-        if (e.Action == NotifyCollectionChangedAction.Add) QueueScrollToEnd(OutputList);
+        if (ActiveEditor is { } old) old.Editor.CaretMoved -= OnCaretMoved;
+        ActiveEditor = pane;
+        pane.Editor.CaretMoved += OnCaretMoved;
+        OnCaretMoved(pane.Editor, EventArgs.Empty);
     }
 
-    private void OnPacketsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    internal void DetachEditor(EditorPane pane)
     {
-        if (e.Action == NotifyCollectionChangedAction.Add && ViewModel?.Packets.AutoScroll == true)
-            QueueScrollToEnd(PacketList);
+        if (ActiveEditor != pane) return;
+        pane.Editor.CaretMoved -= OnCaretMoved;
+        ActiveEditor = null;
     }
 
-    /// <summary>等項目範圍更新後再捲動，合併同一個 dispatcher 週期內的新增。</summary>
-    private void QueueScrollToEnd(ListBox list)
+    private void OnCaretMoved(object? sender, EventArgs e)
     {
-        if (!_pendingScrolls.Add(list)) return;
-        Dispatcher.UIThread.Post(() =>
-        {
-            _pendingScrolls.Remove(list);
-            if (!list.IsEffectivelyVisible || list.ItemCount == 0) return;
-            if (list == PacketList && ViewModel?.Packets.AutoScroll != true) return;
-            list.ScrollIntoView(list.ItemCount - 1);
-            if (list.Scroll is ScrollViewer scroll) scroll.ScrollToEnd();
-        }, DispatcherPriority.Background);
+        if (ActiveEditor is { } p) CaretText.Text = $"行 {p.Editor.CaretLine}，欄 {p.Editor.CaretColumn}";
     }
 
     /// <summary>格式化並讓游標停在對應的行（VM 不知道游標位置，由 View 傳入）。</summary>
     private void FormatAtCaret()
     {
-        if (ViewModel?.FormatCommand is { } format && format.CanExecute(ScriptEditor.CaretLine))
-            format.Execute(ScriptEditor.CaretLine);
-        ScriptEditor.Editor.TextArea.Focus();
+        var caret = ActiveEditor?.Editor.CaretLine;
+        if (ViewModel?.FormatCommand is { } format && format.CanExecute(caret))
+            format.Execute(caret);
+        ActiveEditor?.Editor.Editor.TextArea.Focus();
     }
 
     private void OnFormatClick(object? sender, RoutedEventArgs e) => FormatAtCaret();
-
-    private void OnPacketDoubleTapped(object? sender, TappedEventArgs e)
-    {
-        if (sender is Control { DataContext: PacketGroup group }) ViewModel?.Packets.GoToCommand.Execute(group);
-    }
-
-    private void OnOutputDoubleTapped(object? sender, TappedEventArgs e)
-    {
-        if (OutputList.SelectedItem is OutputEntry entry) ViewModel?.Output.GoToCommand.Execute(entry);
-    }
-
-    private void OnProblemDoubleTapped(object? sender, TappedEventArgs e)
-    {
-        if (ProblemList.SelectedItem is ProblemItem item) ViewModel?.Problems.GoToCommand.Execute(item);
-    }
 
     protected override async void OnClosing(WindowClosingEventArgs e)
     {

@@ -1,0 +1,29 @@
+<UserControl x:Class="ModScript.Ui.Views.Panes.ProblemsPane"
+             xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:infra="using:ModScript.Ui.Infrastructure"
+             xmlns:vm="clr-namespace:ModScript.Ui.ViewModels"
+             xmlns:ed="clr-namespace:ModScript.Ui.Editor"
+             xmlns:core="clr-namespace:ModScript.Ui.Core.Models;assembly=ModScript.Ui.Core"
+             x:DataType="vm:MainViewModel">
+    <UserControl.Resources>
+        <DataTemplate x:Key="ProblemTemplate" DataType="{x:Type vm:ProblemItem}" x:DataType="vm:ProblemItem">
+            <Grid Margin="8,2">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="22" />
+                    <ColumnDefinition Width="64" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Classes="diagnosticIcon" Classes.failed="{Binding IsError}" Text="●" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Text="{Binding Code}" Foreground="{DynamicResource MutedText}" FontFamily="{StaticResource MonoFont}" FontSize="12" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="2" Text="{Binding Message}" FontSize="12.5" TextWrapping="Wrap" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="3" Text="{Binding Location}" Foreground="{DynamicResource MutedText}" FontFamily="{StaticResource MonoFont}" FontSize="12" Margin="12,0,4,0" VerticalAlignment="Center" />
+            </Grid>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <ListBox x:Name="ProblemList" Classes="plainList"
+             ItemsSource="{Binding Problems.Items}" ItemTemplate="{StaticResource ProblemTemplate}"
+             DoubleTapped="OnProblemDoubleTapped" />
+</UserControl>

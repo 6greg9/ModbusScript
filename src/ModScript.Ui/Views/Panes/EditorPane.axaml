@@ -1,0 +1,26 @@
+<UserControl x:Class="ModScript.Ui.Views.Panes.EditorPane"
+             xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:infra="using:ModScript.Ui.Infrastructure"
+             xmlns:vm="clr-namespace:ModScript.Ui.ViewModels"
+             xmlns:ed="clr-namespace:ModScript.Ui.Editor"
+             xmlns:core="clr-namespace:ModScript.Ui.Core.Models;assembly=ModScript.Ui.Core"
+             x:DataType="vm:MainViewModel">
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Classes="panelHeader">
+            <DockPanel>
+                <CheckBox x:Name="FollowExecutionCheck" DockPanel.Dock="Right" Content="跟隨執行" IsChecked="{Binding Editor.FollowExecution}"
+                          VerticalAlignment="Center" FontSize="12" Margin="12,0,0,0"
+                          ToolTip.Tip="執行時自動捲動到目前執行的行；取消後行高亮照常移動，但不會捲動；勾選時立即捲到目前的行（選擇會記住）" />
+                <CheckBox x:Name="ShowDoneLinesCheck" DockPanel.Dock="Right" Content="已執行" IsChecked="{Binding Editor.ShowDoneLines}"
+                          VerticalAlignment="Center" FontSize="12" Margin="12,0,0,0"
+                          ToolTip.Tip="用綠色標示這次執行已完成的行；取消後只標示執行中、等待、失敗與停止（選擇會記住）" />
+                <!-- 檔名在分頁標籤上；窄的時候先截短快捷鍵提示 -->
+                <TextBlock VerticalAlignment="Center" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis"
+                           FontSize="11.5" Foreground="{DynamicResource MutedText}"
+                           Text="F5 執行 · F10 單步 · F11 進入 · Shift+F11 跳出 · F9 斷點 · Shift+F5 停止" />
+            </DockPanel>
+        </Border>
+        <ed:ScriptEditor x:Name="ScriptEditor" IsDark="{Binding IsDarkTheme}" />
+    </DockPanel>
+</UserControl>

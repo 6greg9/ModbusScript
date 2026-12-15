@@ -215,7 +215,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private string _elapsedText = "";
 
-    /// <summary>下方分頁：0 輸出、1 問題。</summary>
+    /// <summary>下方分頁的索引（D-053）。</summary>
+    public const int OutputTab = 0, PacketsTab = 1, ProblemsTab = 2;
+
+    /// <summary>下方分頁：<see cref="OutputTab"/>、<see cref="PacketsTab"/>、<see cref="ProblemsTab"/>。</summary>
     [ObservableProperty]
     private int _selectedBottomTab;
 
@@ -268,7 +271,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             var n = diags.Count(d => d.IsError);
             Output.Log.Add(OutputKind.Error, $"靜態檢查失敗：{n} 個錯誤，未執行");
             StatusText = "靜態檢查失敗";
-            SelectedBottomTab = 1;
+            SelectedBottomTab = ProblemsTab;
             if (diags.FirstOrDefault(d => d.IsError) is { } first) Editor.Reveal(first.Span.StartLine);
             return;
         }
@@ -276,7 +279,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Editor.Diagnostics = result.Compilation.Diagnostics;
         Editor.Tracker.Reset(result.Compilation.Script);
         Packets.Clear();
-        SelectedBottomTab = 0;
+        SelectedBottomTab = OutputTab;
         if (result.LogFile is { } logFile)
             Output.Log.Add(OutputKind.Info, $"log 檔：{logFile}");
         else if (result.LogError is { } logError)
@@ -436,7 +439,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (!result.Succeeded)
         {
             Editor.Diagnostics = result.Diagnostics;
-            SelectedBottomTab = 1;
+            SelectedBottomTab = ProblemsTab;
             StatusText = "有語法錯誤，無法格式化";
             if (result.Diagnostics.FirstOrDefault(d => d.IsError) is { } first) Editor.Reveal(first.Span.StartLine);
             return;

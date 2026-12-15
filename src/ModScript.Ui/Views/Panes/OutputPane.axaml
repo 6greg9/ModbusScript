@@ -1,0 +1,37 @@
+<UserControl x:Class="ModScript.Ui.Views.Panes.OutputPane"
+             xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:infra="using:ModScript.Ui.Infrastructure"
+             xmlns:vm="clr-namespace:ModScript.Ui.ViewModels"
+             xmlns:ed="clr-namespace:ModScript.Ui.Editor"
+             xmlns:core="clr-namespace:ModScript.Ui.Core.Models;assembly=ModScript.Ui.Core"
+             x:DataType="vm:MainViewModel">
+    <UserControl.Resources>
+        <infra:EnumMatchConverter x:Key="EnumMatch" />
+        <DataTemplate x:Key="OutputTemplate" DataType="{x:Type core:OutputEntry}" x:DataType="core:OutputEntry">
+            <Grid Margin="8,1">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="72" />
+                    <ColumnDefinition Width="44" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="{Binding TimeText}" Foreground="{DynamicResource MutedText}" FontFamily="{StaticResource MonoFont}" FontSize="12" />
+                <TextBlock Grid.Column="1" Text="{Binding LineText}" Foreground="{DynamicResource Accent}" FontFamily="{StaticResource MonoFont}" FontSize="12" />
+                <TextBlock Classes.info="{Binding Kind, Converter={StaticResource EnumMatch}, ConverterParameter={x:Static core:OutputKind.Info}}"
+                           Classes.warning="{Binding Kind, Converter={StaticResource EnumMatch}, ConverterParameter={x:Static core:OutputKind.Warning}}"
+                           Classes.failed="{Binding Kind, Converter={StaticResource EnumMatch}, ConverterParameter={x:Static core:OutputKind.Error}}" Grid.Column="2" Text="{Binding Message}" FontFamily="{StaticResource MonoFont}" FontSize="12" TextWrapping="Wrap" />
+            </Grid>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <DockPanel>
+        <StackPanel DockPanel.Dock="Right" VerticalAlignment="Top" Margin="4">
+            <Button Classes="smallButton" Content="清除" Command="{Binding Output.ClearCommand}" />
+            <Button Classes="smallButton" Content="匯出" Command="{Binding ExportOutputCommand}" Margin="0,4,0,0"
+                    ToolTip.Tip="把目前的輸出存成檔案" />
+        </StackPanel>
+        <ListBox x:Name="OutputList" Classes="plainList"
+                 ItemsSource="{Binding Output.Entries}" ItemTemplate="{StaticResource OutputTemplate}"
+                 DoubleTapped="OnOutputDoubleTapped" />
+    </DockPanel>
+</UserControl>

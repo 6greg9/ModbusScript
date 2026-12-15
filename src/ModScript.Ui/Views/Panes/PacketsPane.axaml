@@ -1,0 +1,74 @@
+<UserControl x:Class="ModScript.Ui.Views.Panes.PacketsPane"
+             xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:infra="using:ModScript.Ui.Infrastructure"
+             xmlns:vm="clr-namespace:ModScript.Ui.ViewModels"
+             xmlns:ed="clr-namespace:ModScript.Ui.Editor"
+             xmlns:core="clr-namespace:ModScript.Ui.Core.Models;assembly=ModScript.Ui.Core"
+             x:DataType="vm:MainViewModel">
+    <UserControl.Resources>
+        <DataTemplate x:Key="PacketGroupTemplate" DataType="{x:Type core:PacketGroup}" x:DataType="core:PacketGroup">
+            <StackPanel Margin="6,3,6,3">
+                <Border Classes="packetHeader" Classes.wait="{Binding IsWait}" Classes.failed="{Binding HasException}" DoubleTapped="OnPacketDoubleTapped" CornerRadius="4" Padding="6,4" Cursor="Hand"
+                        ToolTip.Tip="雙擊跳到這一行">
+                    <DockPanel LastChildFill="True">
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding TimeText}" Foreground="{DynamicResource MutedText}"
+                                   FontSize="11" VerticalAlignment="Center" Margin="8,0,0,0" />
+                        <ToggleButton DockPanel.Dock="Left" IsChecked="{Binding IsExpanded}" Width="18" Height="18" Margin="0,0,4,0"
+                                      IsVisible="{Binding IsWait}"
+                                      Classes="chevron" ToolTip.Tip="展開 / 收合輪詢封包">
+                            <Grid>
+                                <TextBlock Text="▸" IsVisible="{Binding !IsExpanded}" />
+                                <TextBlock Text="▾" IsVisible="{Binding IsExpanded}" />
+                            </Grid>
+                        </ToggleButton>
+                        <TextBlock DockPanel.Dock="Left" Text="{Binding Line, StringFormat='L{0}'}" FontWeight="SemiBold" Foreground="{DynamicResource Accent}"
+                                   MinWidth="36" VerticalAlignment="Center" FontFamily="{StaticResource MonoFont}" FontSize="12" />
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding Summary}" Foreground="{DynamicResource WarningText}" FontWeight="SemiBold"
+                                   FontSize="12" VerticalAlignment="Center" Margin="8,0,0,0" />
+                        <TextBlock Text="{Binding LineText}" FontFamily="{StaticResource MonoFont}" FontSize="12" TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" Foreground="{DynamicResource Text}" />
+                    </DockPanel>
+                </Border>
+                <ItemsControl ItemsSource="{Binding Transactions}" Margin="22,2,0,0"
+                              IsVisible="{Binding ShowTransactions}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="{x:Type core:PacketTransaction}" x:DataType="core:PacketTransaction">
+                            <Grid Margin="0,1" Classes="packetTransaction">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="28" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition />
+                                    <RowDefinition />
+                                </Grid.RowDefinitions>
+                                <TextBlock Text="TX" Foreground="{DynamicResource TxText}" FontWeight="SemiBold" />
+                                <TextBlock Grid.Column="1" Text="{Binding TxHex}" TextWrapping="Wrap" />
+                                <TextBlock Grid.Column="2" Text="{Binding DeviceText}" IsVisible="{Binding HasDevice}" Foreground="{DynamicResource MutedText}"
+                                           Margin="10,0,0,0" FontFamily="{StaticResource UiFont}" FontSize="11" VerticalAlignment="Center" />
+                                <TextBlock Classes="packetRx" Classes.failed="{Binding IsException}" Grid.Row="1" Text="RX" FontWeight="SemiBold"
+                                           IsVisible="{Binding HasRx}" />
+                                <TextBlock Classes.failed="{Binding IsException}" Grid.Row="1" Grid.Column="1" Text="{Binding RxHex}" IsVisible="{Binding HasRx}" TextWrapping="Wrap" />
+                                <TextBlock Grid.Row="1" Grid.Column="2" Text="{Binding ElapsedText}" Foreground="{DynamicResource MutedText}"
+                                           Margin="10,0,0,0" FontFamily="{StaticResource UiFont}" FontSize="11" VerticalAlignment="Center" />
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <DockPanel>
+        <StackPanel DockPanel.Dock="Right" VerticalAlignment="Top" Margin="4">
+            <Button Classes="smallButton" Content="清除" Command="{Binding Packets.ClearCommand}" />
+            <CheckBox Content="自動捲動" IsChecked="{Binding Packets.AutoScroll}" FontSize="12" Margin="0,4,0,0" />
+            <TextBlock Text="依行號分組&#10;wait 輪詢收合" FontSize="11" Foreground="{DynamicResource MutedText}" Margin="2,8,0,0" />
+        </StackPanel>
+        <ListBox x:Name="PacketList" Classes="plainList"
+                 ItemsSource="{Binding Packets.Groups}" ItemTemplate="{StaticResource PacketGroupTemplate}"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
+    </DockPanel>
+</UserControl>

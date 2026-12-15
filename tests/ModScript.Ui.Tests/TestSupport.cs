@@ -41,6 +41,18 @@ internal static class TestSupport
         }, CancellationToken.None);
     }
 
+    /// <summary>
+    /// 依名稱在視覺樹裡找控制項，等到出現為止。面板放在 Dock 的範本裡，各自有名稱範圍，
+    /// 而且 Dock 會延後建立內容，所以不能在 Show() 後直接用 window.FindControl（Dock 試用）。
+    /// </summary>
+    public static async Task<T> Find<T>(Visual root, string name) where T : Avalonia.Controls.Control
+    {
+        T? found = null;
+        await WaitUntil(() => (found = Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(root)
+            .OfType<T>().FirstOrDefault(c => c.Name == name)) is not null);
+        return found!;
+    }
+
     public static async Task WaitUntil(Func<bool> cond, int timeoutMs = 10_000)
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();

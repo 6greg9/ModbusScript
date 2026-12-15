@@ -37,8 +37,9 @@ public class ThemeTests
         Assert.Equal(lightKeys, darkKeys);
         Assert.All(lightKeys, k => Assert.IsAssignableFrom<ISolidColorBrush>(light[k]));
 
-        // Theme.xaml 與 MainWindow.xaml 用到的每個 DynamicResource 都要在色彩字典裡
+        // Theme.axaml、MainWindow.axaml 與各面板用到的每個 DynamicResource 都要在色彩字典裡
         var used = new[] { "Themes/Theme.axaml", "Views/MainWindow.axaml" }
+            .Concat(Directory.GetFiles(Path.Combine(UiSourceDir, "Views", "Panes"), "*.axaml").Select(f => Path.GetRelativePath(UiSourceDir, f)))
             .SelectMany(f => Regex.Matches(File.ReadAllText(Path.Combine(UiSourceDir, f)), @"\{DynamicResource ([A-Za-z0-9_]+)\}").Select(m => m.Groups[1].Value))
             .Distinct()
             .ToList();

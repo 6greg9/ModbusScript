@@ -10,7 +10,7 @@ ModScript 是一個用來操作 Modbus 裝置的腳本語言與執行器。
 ## 1. 範圍
 
 ### 要做
-- 語言：連線、讀寫 coil / discrete input / input register / holding register、變數、運算式、`wait`、`delay`、`expect`、`log`、`if`、`repeat`、`while`、`loop`、`break`、`continue`（D-050）、`finally`、副程式 `sub` / `return`（D-051）、經過時間 `elapsed` 與 `wait … for`（D-052）
+- 語言：連線、讀寫 coil / discrete input / input register / holding register、變數、運算式、`wait`、`delay`、`expect`、`log`、`if`、`repeat`、`while`、`loop`、`break`、`continue`（D-050）、`finally`、副程式 `sub` / `return`（D-051）、經過時間 `elapsed` 與 `wait … for`（D-052）、全域常數 `const`（D-055）
 - 傳輸：Modbus TCP、Modbus RTU（serial）
 - 執行器：逐陳述句執行、執行事件（行進入/離開、封包、log）、Run / Step / Pause / Stop、斷點
 - 工具：CLI 執行器（含 trace 輸出）、之後的 GUI（逐行高亮 + 封包面板）
@@ -151,6 +151,7 @@ finally {
 | `option key = value` | 見 4.7 |
 | `reg = expr` | 寫入 |
 | `let name = expr` | 宣告或重新指定變數 |
+| `const NAME = expr` | 宣告全域常數（D-055），只能在檔案最上層。值必須是常數運算式（字面值、陣列、運算子、前面的常數）；整個檔案（含副程式、`finally`）都看得到，不能重新指定 |
 | `wait expr [for T] [every T] [timeout T] [else fail "msg"]` | 輪詢到 expr 為真。預設 `every 100ms`；沒寫 timeout 就無限等待（仍可被 Stop）。有 `for` 時 expr 要在輪詢中**連續**成立 T 才算過，一次不成立就重新計時；timeout 是從 `wait` 開始的總時間（D-052） |
 | `delay expr` | 等待指定時間，expr 必須是時間型別 |
 | `expect expr [else fail "msg"]` | 不成立時 script 以失敗結束 |
@@ -223,6 +224,7 @@ stmt         : connectStmt | unitStmt | optionStmt
              | waitStmt    | delayStmt | expectStmt | failStmt | logStmt
              | ifStmt      | repeatStmt | whileStmt | loopStmt | breakStmt
              | continueStmt                                   // D-050
+             | constStmt                                      // D-055
              | subDecl     | callStmt   | returnStmt          // D-051
              ;
 
@@ -233,6 +235,7 @@ optionStmt   : 'option' ID '=' (ID | literal) ;
 
 writeStmt    : regRef '=' expr ;
 letStmt      : 'let' ID '=' expr ;
+constStmt    : 'const' ID '=' expr ;                          // D-055
 
 waitStmt     : 'wait' expr ('for' expr)? ('every' expr)? ('timeout' expr)? ('else' failStmt)? ;   // for：D-052
 delayStmt    : 'delay' expr ;
@@ -379,9 +382,11 @@ Script 的結束狀態：`Completed`、`Failed`、`Stopped`。
 | MS1110 | Error | 未知的 `option` key 或值 |
 | MS1111 | Error | `finally` 內使用 `loop`、`while` 或沒有 timeout 的 `wait` |
 | MS1126 | Error | `wait … for T timeout U`，T 比 U 長（兩者都能在編譯期判定時；D-052） |
+| MS1127 | Error | `const` 不在最上層、名稱衝突、值不是常數運算式或算不出來（D-055） |
+| MS1128 | Error | `let` 或 `repeat … as` 指定常數（D-055） |
 | MS2001 | Warning | `while` 條件為常數真，建議用 `loop` |
 | MS2002 | Error | 迴圈內沒有會阻塞的陳述句 |
-| MS2003 | Warning | 宣告了但沒使用的變數 |
+| MS2003 | Warning | 宣告了但沒使用的變數或常數 |
 
 ---
 

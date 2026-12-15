@@ -35,6 +35,28 @@ repeat 10 as i {
 log "第一個為 0 的位址：{found}"
 ```
 
+## 常數：`const`
+
+固定不變的值（狀態碼、模式值、位址起點、時間）用 `const` 取名字，比到處寫數字好讀，改值時也只改一個地方：
+
+```mbs
+const MODE_RUN = 100
+const MODE_DONE = 300
+const STATE = 7                     // 狀態暫存器的位址
+const POLL = 200ms
+
+connect tcp "192.168.1.10:502"
+
+hr[STATE] = MODE_RUN
+wait hr[STATE] == MODE_DONE every POLL timeout 10s else fail "沒有跑完"
+log "完成"
+```
+
+- `const` 只能寫在檔案最上層，慣例放在開頭。
+- 值只能是寫死的值和運算，例如 `100`、`500ms`、`BASE + 10`（`BASE` 是前面的常數）。不能讀位址、不能用變數。
+- 常數不能改：`let MODE_RUN = 5` 是錯誤（MS1128）。會變的值請用 `let`。
+- 副程式也看得到常數（見[副程式](09-Subroutines.md)）。
+
 ## 值的種類
 
 | 種類 | 例子 |

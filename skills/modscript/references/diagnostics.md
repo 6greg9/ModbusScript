@@ -29,16 +29,18 @@
 | MS1117 | Error | 裝置名稱錯誤：`名稱.hr[…]` 的名稱沒有 `connect … as 名稱`、或裝置名稱和變數（含 `repeat … as i`、錯誤變數）同名 | 檢查拼字；裝置和變數共用名稱，換一個名稱 |
 | MS1118 | Error | 所有 `connect` 都有 `as`（沒有預設裝置），卻寫了沒有前綴的 `hr[0]` 或 `unit` | 加上裝置前綴 `plc.hr[0]`；或讓其中一個 `connect` 不加 `as` |
 | MS1119 | Error | 不同裝置連到同一個端點（同一個 COM 埠或 `host:port`），`baud`、`parity`、`stopbits`、`timeout` 卻不一致 | 共用連線時只有 `unit` 可以不同；把設定改成一樣 |
-| MS1120 | Error | 副程式名稱錯誤：呼叫沒有定義的副程式、重複定義、和變數 / 裝置 / `catch` 變數同名、參數重名或和裝置同名、引數數量不符 | 檢查拼字與引數個數；參數改成不和裝置同名（例如 `dev`） |
+| MS1120 | Error | 副程式名稱錯誤：呼叫沒有定義的副程式、重複定義、和變數 / 裝置 / `catch` 變數同名、參數重名或和裝置 / 常數同名、引數數量不符 | 檢查拼字與引數個數；參數改成不和裝置同名（例如 `dev`） |
 | MS1121 | Error | 呼叫副程式寫在單獨一行、`let` 右邊以外的地方（`if f(x)`、`wait f(x)`、`hr[0] = f(x)`、`f(g(x))`、`return f(x)`、插值） | 先 `let v = f(x)`，再用 `v` |
 | MS1122 | Error | 裝置參數用錯：把裝置參數當成值、呼叫時傳給裝置參數的不是裝置名稱、把裝置傳給一般參數 | 裝置參數只能當前綴 `dev.hr[0]`；呼叫時傳 `connect … as` 的名稱 |
 | MS1123 | Error | `return` 用錯：在主程式或 `finally` 裡、同一個 `sub` 混用帶值與不帶值的 `return`、`let x = f()` 的 `f` 沒有回傳值 | 主程式要提早結束用 `fail` 或 `break`；`return` 全部帶值或全部不帶值 |
 | MS1124 | Error | 遞迴呼叫（副程式直接或間接呼叫自己） | 改成迴圈 |
 | MS1125 | Error | `sub` 不在檔案最上層（在區塊、`finally`、另一個 `sub` 內）；副程式內使用 `connect`、`option`、`unit` | `sub` 移到最上層；連線與 option 寫在主程式 |
 | MS1126 | Error | `wait … for T timeout U` 的 T 比 U 長，條件不可能在逾時前持續成立那麼久 | 延長 `timeout`，或縮短 `for` |
+| MS1127 | Error | `const` 用錯：寫在區塊、`finally` 或 `sub` 內；名稱重複或和裝置 / 副程式 / `catch` 變數同名；值讀了位址、用了變數 / `elapsed` / 呼叫 / 字串插值、用了後面才宣告的常數；值算不出來（型別不符、溢位、除以 0） | `const` 移到最上層；值只寫字面值、運算子和前面的常數，要讀裝置的值用 `let` |
+| MS1128 | Error | `let` 或 `repeat … as` 指定常數 | 常數不能改；要會變的值換一個變數名稱 |
 | MS2001 | Warning | `while` 條件永遠成立 | 改用 `loop { }` |
 | MS2002 | Error | 迴圈內沒有會阻塞的動作（`delay`、`wait`、位址讀寫） | 加 `delay`，或確認邏輯；純計算的迴圈請改寫 |
-| MS2003 | Warning | 變數宣告了沒有使用（含 `repeat ... as i` 的 `i`） | 刪掉，或拿掉 `as i` |
+| MS2003 | Warning | 變數或常數宣告了沒有使用（含 `repeat ... as i` 的 `i`） | 刪掉，或拿掉 `as i` |
 | MS2004 | Warning | 會重試的 `catch`（含 `retry`，或 `try` 在迴圈內）裡沒有 `delay` 或 `wait` | 在 `catch` 裡加 `delay`（例如 `delay 5s`），避免連線被拒時高速重試 |
 | MS2005 | Warning | 副程式沒有被呼叫，或只被沒有使用的副程式呼叫（不會執行） | 刪掉，或檢查呼叫的名稱 |
 

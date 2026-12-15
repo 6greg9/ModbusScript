@@ -110,6 +110,11 @@ public sealed record WriteStmt(RegRef Target, Expr Value, SourceSpan Span) : Stm
 
 public sealed record LetStmt(string Name, SourceSpan NameSpan, Expr Value, SourceSpan Span) : Stmt(Span);
 
+/// <summary>
+/// 全域常數（D-055）。只能在檔案最上層；值在 script 開始前算好，宣告本身不執行。
+/// </summary>
+public sealed record ConstDecl(string Name, SourceSpan NameSpan, Expr Value, SourceSpan Span) : Stmt(Span);
+
 /// <param name="HoldFor">`for T`：條件要連續成立這麼久才算過（D-052）。</param>
 public sealed record WaitStmt(Expr Condition, Expr? HoldFor, Expr? Every, Expr? Timeout, FailStmt? ElseFail, SourceSpan Span) : Stmt(Span);
 

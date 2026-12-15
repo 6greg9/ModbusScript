@@ -56,6 +56,8 @@ public static class ScriptCompletion
         public List<string> Subs { get; } = new();
         /// <summary>有 return 值的副程式（可以寫在 let 的右邊）。</summary>
         public HashSet<string> ValueSubs { get; } = new();
+        /// <summary>檔案最上層的 const（整個檔案、含副程式內都看得到，D-055）。</summary>
+        public List<string> Consts { get; } = new();
 
         /// <summary>目前這一層的區塊：在副程式內時從 sub 的區塊算起（迴圈、catch、變數不跨過副程式邊界，D-051）。</summary>
         private IEnumerable<Block> Frame()
@@ -246,7 +248,7 @@ public static class ScriptCompletion
         }
     }
 
-    /// <summary>connect … as 名稱、sub 名稱（游標所在的第 <paramref name="cursorLine"/> 行除外）。</summary>
+    /// <summary>connect … as 名稱、sub 名稱、const 名稱（游標所在的第 <paramref name="cursorLine"/> 行除外）。</summary>
     private static void CollectDevices(List<IToken> all, int cursorLine, State state)
     {
         var line = new List<IToken>();
@@ -261,6 +263,9 @@ public static class ScriptCompletion
             if (line.Count > 1 && IsKeyword(line[0], "sub") && line[0].Line != cursorLine && line[1].Type == ModScriptLexer.ID
                 && !state.Subs.Contains(line[1].Text))
                 state.Subs.Add(line[1].Text);
+            if (line.Count > 1 && IsKeyword(line[0], "const") && line[0].Line != cursorLine && line[1].Type == ModScriptLexer.ID
+                && !state.Consts.Contains(line[1].Text))
+                state.Consts.Add(line[1].Text);
             line.Clear();
         }
         foreach (var t in all)
@@ -374,6 +379,12 @@ public static class ScriptCompletion
                     return (exprItems.Concat(SubItems(state, valueOnly: true)).ToList(), false);
                 return WithTypes(Expression(rest.Skip(eq + 1).ToList(), state, []), rest);
 
+            case "const":
+                // const X = ▌：值只能是常數運算式（D-055），只列常數與 ON / OFF / true / false
+                int ceq = rest.FindIndex(t => t.Text == "=");
+                if (ceq < 0) return (null, false);
+                return (Expression(rest.Skip(ceq + 1).ToList(), state, [], constOnly: true), false);
+
             case "unit" or "delay" or "if" or "return":
                 return WithTypes(Expression(rest.Skip(1).ToList(), state, []), rest);
 
@@ -472,7 +483,8 @@ public static class ScriptCompletion
     /// 運算式位置的候選。最後一個 token 是運算元（值、變數、位址…）時，後面只能接運算子：
     /// 列出 <paramref name="modifiers"/>（例如 wait 的 every）與 and / or；否則列出值。
     /// </summary>
-    private static IReadOnlyList<CompletionItem>? Expression(List<IToken> tokens, State state, string[] modifiers, bool logic = true)
+    /// <param name="constOnly">const 的值：只列常數與字面值常數（不列變數、位址、elapsed）。</param>
+    private static IReadOnlyList<CompletionItem>? Expression(List<IToken> tokens, State state, string[] modifiers, bool logic = true, bool constOnly = false)
     {
         if (tokens.Count > 0 && EndsOperand(tokens[^1]))
         {
@@ -484,7 +496,16 @@ public static class ScriptCompletion
         if (tokens.Count > 0 && !StartsOperand(tokens[^1])) return null;
 
         var items = new List<CompletionItem>();
+        if (constOnly)
+        {
+            items.AddRange(state.Consts.Select(c => new CompletionItem(c, CompletionKind.Constant, CompletionCatalog.ConstDescription)));
+            items.AddRange(Constants.Where(c => c != "elapsed").Select(c => CompletionCatalog.Keyword(c, CompletionKind.Constant)));
+            items.Add(CompletionCatalog.Keyword("not"));
+            return items;
+        }
         items.AddRange(state.VisibleVariables().Select(v => new CompletionItem(v, CompletionKind.Variable, "變數")));
+        items.AddRange(state.Consts.Where(c => !state.IsDeclared(c))
+            .Select(c => new CompletionItem(c, CompletionKind.Constant, CompletionCatalog.ConstDescription)));
         items.AddRange(state.Devices.Select(d => new CompletionItem(d, CompletionKind.Device, CompletionCatalog.DeviceDescription)));
         if (state.InCatch)
             items.AddRange(CompletionCatalog.ErrorVariables.Select(v => new CompletionItem(v.Key, CompletionKind.Variable, v.Value)));
@@ -536,7 +557,7 @@ public static class ScriptCompletion
         words.Add("try");
         if (state.InCatch && !state.InFinally) words.Add("retry");
         if (state.InSub) words.Add("return");
-        if (state.AtTopLevel) words.Add("sub");
+        if (state.AtTopLevel) words.AddRange(["const", "sub"]);   // 只能在最上層（MS1127、MS1125）
         if (state.AtTopLevel && !state.HasFinally) words.Add("finally");
         var items = words.Select(w => CompletionCatalog.Keyword(w)).ToList();
         items.AddRange(new[] { "coil", "hr" }.Select(s => CompletionCatalog.Keyword(s, CompletionKind.AddressSpace)));   // 可寫入的空間

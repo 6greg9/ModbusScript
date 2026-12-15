@@ -64,6 +64,7 @@ internal sealed class AstBuilder
             P.OptionStmtContext c => BuildOption(c),
             P.WriteStmtContext c => new WriteStmt(BuildRegRef(c.regRef()), BuildExpr(c.expr()), SpanOf(c)),
             P.LetStmtContext c => new LetStmt(c.ID().GetText(), SpanOf(c.ID()), BuildExpr(c.expr()), SpanOf(c)),
+            P.ConstStmtContext c => new ConstDecl(c.ID().GetText(), SpanOf(c.ID()), BuildExpr(c.expr()), SpanOf(c)),
             P.WaitStmtContext c => BuildWait(c),
             P.DelayStmtContext c => new DelayStmt(BuildExpr(c.expr()), SpanOf(c)),
             P.ExpectStmtContext c => new ExpectStmt(BuildExpr(c.expr()), c.failStmt() is { } f ? BuildFail(f) : null, SpanOf(c)),

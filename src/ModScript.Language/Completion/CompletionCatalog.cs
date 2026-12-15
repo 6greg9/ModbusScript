@@ -14,6 +14,9 @@ public sealed record CompletionItem(string Text, CompletionKind Kind, string Des
 /// </summary>
 public static class CompletionCatalog
 {
+    /// <summary>常數名稱的說明（D-055）。</summary>
+    public const string ConstDescription = "常數";
+
     public static readonly IReadOnlyDictionary<string, string> Keywords = new Dictionary<string, string>
     {
         ["connect"] = "連線：connect tcp \"host:port\" 或 connect rtu \"COM3\"；加上 as 名稱可以同時連多台裝置",
@@ -23,6 +26,7 @@ public static class CompletionCatalog
         ["timeout"] = "時間上限，例如 timeout 5s",
         ["option"] = "設定：byteorder、addressing、write_mode、wait_every，從這一行起生效",
         ["let"] = "宣告變數；外層已有同名變數時是重新指定",
+        ["const"] = "宣告常數：const 名稱 = 值，只能寫在檔案最上層；整個檔案（含副程式）都看得到，不能重新指定",
         ["wait"] = "輪詢直到條件成立：wait cond [for T] [every T] [timeout T] [else fail \"msg\"]；沒寫 timeout 會一直等",
         ["for"] = "wait 的條件要連續成立這麼久才算過，例如 wait ir[0] > 500 for 10s timeout 2m",
         ["every"] = "wait 的輪詢週期（預設 100ms，或 option wait_every）",

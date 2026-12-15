@@ -1098,6 +1098,56 @@ wait cond [for T] [every T] [timeout T] [else fail "msg"]
 - `wait … for`：`trueSince` 記下這一段連續成立從何時開始（`wait` 自己的 `Stopwatch` 時間，取每次輪詢**讀取之前**的時間，第一次輪詢算 0，和 `timeout` 同一個起點；取讀取之後的話，第一次讀取較慢時 `for T timeout T` 會差一點點而逾時），不成立就清掉；下一次等待取 `every`、到期剩餘時間、逾時剩餘時間三者最小的。`for` 是 0 或負值時等同沒寫。
 - 測試：`tests/ModScript.Language.Tests/TimeLanguageTests.cs`（語法、型別、MS1109、MS1126、自動完成）、`tests/ModScript.Runtime.Tests/TimeTests.cs`（`elapsed`、Duration ÷ Duration、`wait … for` 的重新計時與逾時訊息、trace）、`tests/ModScript.Ui.Tests/TimeUiTests.cs`（行狀態與封包面板的「已成立」）。
 
+## 常數
+
+**D-055 全域常數 `const`**
+新增 `const 名稱 = 運算式`，給狀態碼、模式值、設定點、時間這類固定的值取名字，取代散在 script 各處的數字（例如 `if hr[7] == 100`）。
+
+```
+const MODE_STOP = 0
+const MODE_RUN = 100
+const SETTLE = 500ms
+
+if hr[7] == MODE_RUN {
+```
+
+位置與範圍：
+
+- **只能寫在檔案最上層**（不能放在區塊、`finally` 或 `sub` 內），否則是 MS1127。
+- **整個檔案都看得到**：主程式、`finally`、**副程式本體**都可以用（D-051 的副程式看不到主程式的變數，但看得到常數），而且不限宣告之前或之後的行。理由：值在 script 開始前就固定，用在哪一行都一樣；和 `sub` 一樣可以寫在任何位置。慣例是寫在檔案開頭。
+- 值在 script 開始前依原始碼順序算好；`const` 那一行本身不執行（和 `sub` 宣告一樣），不會停在斷點、不會有行進入 / 離開事件。
+
+值：
+
+- 必須是**常數運算式**：字面值（整數、浮點數、布林、時間、沒有插值的字串）、陣列字面值、運算子，以及**前面已宣告的常數**。不能讀位址、不能用變數、`elapsed`、呼叫副程式、字串插值（MS1127）。
+- 只能引用前面的常數，所以不會有循環定義。
+- 算不出來（型別不符、整數溢位、除以 0）是 MS1127。
+- 值的型別就是運算結果的型別（Int、Float、Bool、Duration、String、Array），和一般的值完全相同，不是新的型別：`hr[7] == MODE_RUN` 就是 Int 和 Int 比較。
+
+名稱：
+
+- 和變數、裝置、副程式、參數、`catch` 錯誤變數共用同一個命名空間。
+  - 常數重複、和裝置 / 副程式同名、用錯誤變數的名稱：MS1127。
+  - `let 常數名 = …`、`repeat … as 常數名`：MS1128（常數不能重新指定）。
+  - 副程式參數和常數同名：MS1120（和其他參數名稱衝突相同）。
+- 名稱沒有大小寫規定；建議全大寫加底線，一眼看得出是常數。
+- 宣告了但沒有用到：MS2003 警告（和變數相同的代碼，訊息寫「常數」）。
+
+靜態檢查會把常數代入：位址範圍（`hr[BASE + 200]` 照樣檢查 MS1105）、`wait … for` 和 `timeout` 的比較（MS1126）、`while` 條件永遠成立（MS2001）、時間型別（`delay SETTLE` 是時間）都會用常數的值。
+
+不做：
+
+- `enum`：一組有名字的常數加上反查名稱（`log` 印出名字）。之後真的需要再另外決定；到時候可以定義成一組 const 加上反查，不做新的型別。
+- `connect` 的選項值（`timeout`、`baud`…）與 `option` 的值仍然只能寫字面值（文法是字面值或名稱，名稱給 `parity N` 用）。連線位址可以用字串插值帶入常數：`connect tcp "{PLC}"`。
+- 區域常數（區塊或副程式內的 `const`）、常數字串插值。
+
+實作備註：
+
+- 文法：`constStmt : 'const' ID '=' expr`，AST 是 `ConstDecl`。
+- Analyzer 先收集最上層的 `const` 並依序算出值（`ConstEval` 加上常數查詢、字串與陣列），之後的檢查都可以用；直譯器在主程式開始前用自己的運算算出值，變數查不到時再查常數。
+- 自動完成：檔案最上層的行首列出 `const`；運算式位置列出常數（種類「常數」）；`const X = ▌` 只列常數與 `ON`、`OFF`、`true`、`false`。語法高亮把 `const` 當關鍵字。
+- 範例：`examples/reconnect_monitor.mbs` 的狀態碼與失敗次數上限改成常數。
+
 ## GUI 版面
 
 **D-053 封包面板移到下方分頁**

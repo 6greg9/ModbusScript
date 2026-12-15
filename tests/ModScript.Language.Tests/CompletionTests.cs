@@ -29,7 +29,7 @@ public class CompletionTests
     {
         var t = Texts(C + "▌");
         Assert.Equal(new[] { "connect", "unit", "option", "let", "wait", "delay", "expect", "fail", "log", "if", "repeat",
-            "while", "loop", "try", "sub", "finally", "coil", "hr" }, t);
+            "while", "loop", "try", "const", "sub", "finally", "coil", "hr" }, t);
     }
 
     [Theory]

@@ -1,7 +1,14 @@
 // 長時間監看：無窮迴圈 + 斷線自動重連
 //   modscript run examples/reconnect_monitor.mbs --log
 // 斷線、拔線、連不上都會進 catch comm：記錄原因、等 3 秒、retry 回到 try 開頭重新連線。
-// 連續失敗 20 次就放棄；按停止（Ctrl+C）時執行 finally。
+// 連續失敗 MAX_FAILURES 次就放棄；按停止（Ctrl+C）時執行 finally。
+
+// 狀態暫存器 hr[STATE] 依序在三個狀態之間切換
+const STATE = 7
+const STEP_A = 100
+const STEP_B = 200
+const STEP_C = 300
+const MAX_FAILURES = 20
 
 let failures = 0
 try {
@@ -11,27 +18,27 @@ try {
 
     // init ,  reset
 
-    hr[7] = 100
+    hr[STATE] = STEP_A
     loop {
         let count = hr[0]
         log "計數 {count}，溫度 {hr[0]}"
 
-        let state = hr[7]
-        if state == 100 {
-            if hr[7] == 100 {
-                hr[7] = 200
+        let state = hr[STATE]
+        if state == STEP_A {
+            if hr[STATE] == STEP_A {
+                hr[STATE] = STEP_B
                 log "state 100"
                 delay 5s
             }
-        } else if state == 200 {
-            if hr[7] == 200 {
-                hr[7] = 300
+        } else if state == STEP_B {
+            if hr[STATE] == STEP_B {
+                hr[STATE] = STEP_C
                 log "state 200"
                 delay 5s
             }
-        } else if state == 300 {
-            if hr[7] == 300 {
-                hr[7] = 100
+        } else if state == STEP_C {
+            if hr[STATE] == STEP_C {
+                hr[STATE] = STEP_A
                 log "state 300"
                 delay 5s
             }
@@ -43,8 +50,8 @@ try {
 } catch comm {
     let failures = failures + 1
     log "通訊失敗第 {failures} 次（{error_code}）：{error_message}"
-    if failures >= 20 {
-        fail "連續 20 次通訊失敗，放棄"
+    if failures >= MAX_FAILURES {
+        fail "連續 {MAX_FAILURES} 次通訊失敗，放棄"
     }
     delay 3s
     retry

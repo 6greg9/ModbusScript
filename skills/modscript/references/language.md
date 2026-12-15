@@ -39,7 +39,7 @@ finally {
 | 名稱 | `[a-zA-Z_][a-zA-Z_0-9]*`，區分大小寫；不能用關鍵字 |
 
 **保留字**（不能當變數名）：
-`connect tcp rtu unit timeout option let wait for every else fail delay expect log if repeat as while loop break continue try catch retry finally sub return not and or coil di hr ir u16 i16 u32 i32 f32 f64 ascii ON OFF true false elapsed`
+`connect tcp rtu unit timeout option let const wait for every else fail delay expect log if repeat as while loop break continue try catch retry finally sub return not and or coil di hr ir u16 i16 u32 i32 f32 f64 ascii ON OFF true false elapsed`
 
 > `baud`、`parity`、`stopbits`、option 的 key、`catch` 的類別名稱（`comm`、`check` 等）不是保留字。
 
@@ -205,6 +205,7 @@ PLC 手冊常寫 `40001`、`30001`、`10001`、`00001`。對應方式：
 | `option key = value` | 見第 6 節，立即生效 |
 | `位址 = expr` | 寫入 |
 | `let name = expr` | 宣告變數；外層已有同名變數時是**重新指定** |
+| `const NAME = expr` | 宣告常數；只能寫在檔案最上層，整個檔案（含副程式）都看得到。見第 5 節「常數」 |
 | `wait cond [for T] [every T] [timeout T] [else fail "msg"]` | 輪詢直到條件成立；預設每 100ms；**沒寫 timeout 會一直等**。有 `for` 時條件要**連續**成立 T 才算過，見第 5 節「時間」 |
 | `delay T` | 等待；T 必須是時間 |
 | `expect cond [else fail "msg"]` | 不成立 → script 失敗 |
@@ -343,6 +344,43 @@ wait hr[10] > 500 for 300ms every 100ms timeout 2s else fail "壓力沒有穩定
 - `timeout` 是從 `wait` 開始算的總時間。`for` 比 `timeout` 長是 MS1126；持續成立沒滿就逾時是 MS3003，訊息會附上最長連續成立了多久。
 - 子句順序固定：`for`、`every`、`timeout`、`else`。
 - trace 的 `WAIT` 行與 GUI 的等待資訊會顯示「已成立 200ms / 300ms」。
+
+### 常數
+
+`const` 給固定的值取名字：狀態碼、模式值、位址基底、設定點、時間。取代散在各處的數字，改值時只改一個地方。
+
+```mbs
+const MODE_STOP = 0
+const MODE_RUN = 100
+const BASE = 200                    // 這台裝置的參數區起點
+const SETTLE = 300ms
+const SETPOINTS = [250, 600, 1200]
+
+connect tcp "127.0.0.1"
+
+sub apply(sp) {
+    hr[BASE] = sp                   // 副程式看得到常數，不用當參數傳
+    delay SETTLE
+    expect hr[BASE] == sp else fail "設定 {sp} 讀回 {hr[BASE]}"
+}
+
+hr[BASE + 1] = MODE_RUN
+apply(250)
+apply(600)
+apply(1200)
+expect hr[BASE + 1] == MODE_RUN
+log "設定點 {SETPOINTS} 都通過"
+hr[BASE + 1] = MODE_STOP
+```
+
+- **只能寫在檔案最上層**（不能放在 `if`、迴圈、`try`、`finally`、`sub` 內），慣例寫在檔案開頭。
+- **整個檔案都看得到**：主程式、`finally`、**副程式**都可以直接用（副程式看不到主程式的變數，但看得到常數）。
+- 值必須是**常數運算式**：字面值、陣列、運算子、**前面**已宣告的常數。不能讀位址、不能用變數、`elapsed`、副程式呼叫或字串插值（MS1127）。要用讀到的值請用 `let`。
+- **不能重新指定**：`let MODE_RUN = …`、`repeat 3 as MODE_RUN` 是 MS1128。
+- 值的型別就是一般的 Int、Float、Bool、時間、字串、陣列：`hr[7] == MODE_RUN` 就是整數比較。
+- 靜態檢查會代入常數的值：`hr[BASE + 70000]` 照樣報位址超出範圍，`delay SETTLE` 照樣檢查是時間。
+- `connect` 的選項（`timeout`、`baud`…）與 `option` 的值仍然要寫字面值。
+- 名稱沒有大小寫規定，建議全大寫加底線，一眼看得出是常數。
 
 ### 變數範圍
 

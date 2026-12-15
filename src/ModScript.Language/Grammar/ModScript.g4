@@ -1,6 +1,6 @@
 grammar ModScript;
 
-// 與 SPEC.md 第 5 節相同，差異記錄於 docs/decisions.md（D-001、D-002、D-044、D-049、D-050、D-051、D-052）。
+// 與 SPEC.md 第 5 節相同，差異記錄於 docs/decisions.md（D-001、D-002、D-044、D-049、D-050、D-051、D-052、D-055）。
 
 // ================= parser =================
 script       : NL* (stmt (NL+ stmt)*)? NL* (finallyBlock NL*)? EOF ;
@@ -8,7 +8,7 @@ finallyBlock : 'finally' block ;
 block        : '{' NL* (stmt NL+)* '}' ;
 
 stmt         : connectStmt | unitStmt | optionStmt
-             | writeStmt   | letStmt
+             | writeStmt   | letStmt   | constStmt
              | waitStmt    | delayStmt | expectStmt | failStmt | logStmt
              | ifStmt      | repeatStmt | whileStmt | loopStmt | breakStmt | continueStmt
              | tryStmt     | retryStmt
@@ -23,6 +23,7 @@ optionStmt   : 'option' ID '=' (ID | literal) ;
 
 writeStmt    : regRef '=' expr ;
 letStmt      : 'let' ID '=' expr ;
+constStmt    : 'const' ID '=' expr ;   // 全域常數（D-055）。只能在最上層、值必須是常數由 Analyzer 檢查（MS1127）
 
 waitStmt     : 'wait' expr ('for' expr)? ('every' expr)? ('timeout' expr)? ('else' failStmt)? ;   // for：持續成立（D-052）
 delayStmt    : 'delay' expr ;

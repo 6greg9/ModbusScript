@@ -77,6 +77,10 @@ public static class DiagnosticCodes
     public const string InvalidInSub = "MS1125";
     /// <summary>`wait … for T timeout U`：T 比 U 長，永遠不會成功（D-052）。</summary>
     public const string HoldLongerThanTimeout = "MS1126";
+    /// <summary>const 的位置、名稱或值無效（D-055）。</summary>
+    public const string InvalidConst = "MS1127";
+    /// <summary>let / repeat … as 指定常數（D-055）。</summary>
+    public const string AssignToConst = "MS1128";
     public const string WhileTrue = "MS2001";
     public const string LoopWithoutBlocking = "MS2002";
     public const string UnusedVariable = "MS2003";

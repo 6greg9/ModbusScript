@@ -5,36 +5,53 @@ namespace ModScript.Language;
 /// <summary>編譯期可判定的型別。</summary>
 public enum StaticType { Unknown, Int, Float, Bool, Duration, String, Array }
 
-/// <summary>常數折疊（只處理字面值與其運算），供 Analyzer 使用。</summary>
+/// <summary>常數折疊（字面值、全域常數與其運算），供 Analyzer 使用。</summary>
 public static class ConstEval
 {
-    /// <summary>回傳 long / double / bool / TimeSpan，無法在編譯期判定則回傳 null。</summary>
-    public static object? Evaluate(Expr e)
+    /// <summary>
+    /// 回傳 long / double / bool / TimeSpan / string / object[]（陣列），無法在編譯期判定則回傳 null。
+    /// <paramref name="constant"/> 查名稱的常數值（D-055）；查不到回傳 null。
+    /// </summary>
+    public static object? Evaluate(Expr e, Func<string, object?>? constant = null)
     {
-        try { return Eval(e); }
+        try { return Eval(e, constant); }
         catch (OverflowException) { return null; }
         catch (DivideByZeroException) { return null; }
     }
 
-    public static long? EvaluateInt(Expr e) => Evaluate(e) is long l ? l : null;
+    public static long? EvaluateInt(Expr e, Func<string, object?>? constant = null) => Evaluate(e, constant) is long l ? l : null;
 
-    public static bool? EvaluateTruthiness(Expr e) => Evaluate(e) switch
+    public static bool? EvaluateTruthiness(Expr e, Func<string, object?>? constant = null) => Evaluate(e, constant) switch
     {
         bool b => b,
         long l => l != 0,
         _ => null,
     };
 
-    private static object? Eval(Expr e) => e switch
+    private static object? Eval(Expr e, Func<string, object?>? constant) => e switch
     {
         IntLiteral i => i.Value,
         FloatLiteral f => f.Value,
         BoolLiteral b => b.Value,
         DurationLiteral d => d.Value,
-        UnaryExpr u => Unary(u.Op, Eval(u.Operand)),
-        BinaryExpr b => Binary(b.Op, Eval(b.Left), Eval(b.Right)),
+        StringLiteral s => s.PlainText,
+        ArrayExpr a => Array(a, constant),
+        VarExpr v => constant?.Invoke(v.Name),
+        UnaryExpr u => Unary(u.Op, Eval(u.Operand, constant)),
+        BinaryExpr b => Binary(b.Op, Eval(b.Left, constant), Eval(b.Right, constant)),
         _ => null,
     };
+
+    private static object[]? Array(ArrayExpr a, Func<string, object?>? constant)
+    {
+        var items = new object[a.Items.Count];
+        for (int i = 0; i < items.Length; i++)
+        {
+            if (Eval(a.Items[i], constant) is not { } v) return null;
+            items[i] = v;
+        }
+        return items;
+    }
 
     private static object? Unary(UnaryOp op, object? v) => (op, v) switch
     {
@@ -106,6 +123,8 @@ public static class ConstEval
             return ts2 * Convert.ToDouble(a);
         if (a is bool m && b is bool n)
             return op switch { BinaryOp.Eq => m == n, BinaryOp.Ne => m != n, _ => null };
+        if (a is string p1 && b is string p2)
+            return op switch { BinaryOp.Eq => p1 == p2, BinaryOp.Ne => p1 != p2, _ => null };
         return null;
     }
 

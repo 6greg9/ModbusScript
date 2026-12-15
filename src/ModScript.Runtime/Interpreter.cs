@@ -100,6 +100,8 @@ public sealed class Interpreter
     /// <summary>目前副程式的裝置參數 → 呼叫時傳入的裝置名稱（D-051）。主程式為空。</summary>
     private Dictionary<string, string> _deviceAlias = new();
     private Value? _returnValue;
+    /// <summary>全域常數（D-055）：主程式開始前依原始碼順序算好；變數查不到時再查這裡。</summary>
+    private readonly Scope _consts = new(null);
     /// <summary>從 script 開始的單調時鐘；`elapsed` 用它（D-052）。</summary>
     private readonly Stopwatch _clock = new();
     private int _started;
@@ -151,6 +153,7 @@ public sealed class Interpreter
         var root = new Scope(null);
         try
         {
+            await InitConsts(mainCts.Token).ConfigureAwait(false);
             await ExecStatements(_script.Body, root, mainCts.Token).ConfigureAwait(false);
             status = FinishStatus.Completed;
         }
@@ -212,6 +215,19 @@ public sealed class Interpreter
         }
     }
 
+    /// <summary>
+    /// 算出最上層 const 的值（D-055）。值是常數運算式（Analyzer 檢查），不會讀寫裝置；
+    /// 宣告本身不是執行的一行，沒有行事件、也不會停在斷點。
+    /// </summary>
+    private async ValueTask InitConsts(CancellationToken ct)
+    {
+        foreach (var c in _script.Body.OfType<ConstDecl>())
+        {
+            _frameSpan = c.Span;
+            _consts.Declare(c.Name, await Eval(c.Value, _consts, new EvalContext(c.Span), ct).ConfigureAwait(false));
+        }
+    }
+
     // ───────────────────────── 陳述句 ─────────────────────────
 
     private async ValueTask<Flow> ExecBlock(Block block, Scope parent, CancellationToken ct) =>
@@ -221,7 +237,7 @@ public sealed class Interpreter
     {
         foreach (var s in stmts)
         {
-            if (s is SubDecl) continue;   // 宣告本身不執行（D-051）
+            if (s is SubDecl or ConstDecl) continue;   // 宣告本身不執行（D-051、D-055）
             var flow = await ExecStmt(s, scope, ct).ConfigureAwait(false);
             if (flow != Flow.Normal) return flow;
         }
@@ -781,7 +797,7 @@ public sealed class Interpreter
             case ElapsedExpr: return new DurationValue(Elapsed);
             case StringLiteral s: return new StringValue(await Interpolate(s, scope, ctx, ct));
             case VarExpr v:
-                return scope.TryGet(v.Name, out var val)
+                return scope.TryGet(v.Name, out var val) || _consts.TryGet(v.Name, out val)
                     ? val
                     : throw ScriptFailureException.At(v.Span, RuntimeCodes.UndefinedVariable, $"變數 '{v.Name}' 尚未宣告");
             case ArrayExpr a:

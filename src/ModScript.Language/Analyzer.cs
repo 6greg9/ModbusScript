@@ -39,7 +39,18 @@ public sealed class Analyzer
         public bool IsDevice;
     }
 
+    /// <summary>全域常數（D-055）。值算不出來時 Value 為 null。</summary>
+    private sealed class ConstInfo
+    {
+        public required ConstDecl Decl;
+        public object? Value;
+        public StaticType Type;
+        public bool Used;
+    }
+
     private readonly List<Diagnostic> _diags = new();
+    /// <summary>最上層的 const，依原始碼順序（D-055）。整個檔案都看得到。</summary>
+    private readonly Dictionary<string, ConstInfo> _consts = new();
     private readonly List<Dictionary<string, VarInfo>> _scopes = new();
     /// <summary>依原始碼順序已經 connect 過的裝置；預設裝置為 ""（D-049）。</summary>
     private readonly HashSet<string> _connected = new();
@@ -87,6 +98,7 @@ public sealed class Analyzer
             else if (s is RepeatStmt { IndexName: { } idx }) _allVariables.Add(idx);
         }
         CheckSharedLinks(connects);
+        CollectConsts(script);
         CheckSubDecls(script, all);
 
         PushScope();
@@ -94,6 +106,7 @@ public sealed class Analyzer
         foreach (var s in script.Body)
         {
             if (s is SubDecl d) declAddressing.TryAdd(d, _oneBased);   // 沒有被呼叫的 sub 用宣告位置的 addressing
+            else if (s is ConstDecl) continue;   // 最上層的 const 已在 CollectConsts 檢查
             else CheckStmt(s);   // 最上層的 sub 在下面另外檢查本體
         }
         if (script.Finally is { } f)
@@ -112,7 +125,100 @@ public sealed class Analyzer
         }
         _currentAddressing = null;
         CheckFinallyCalls(script);
+
+        foreach (var c in _consts.Values.Where(c => !c.Used && c.Value is not null))   // 值已經報錯的不再報未使用
+            Warn(DiagnosticCodes.UnusedVariable, $"常數 '{c.Decl.Name}' 宣告了但沒有使用", c.Decl.NameSpan);
     }
+
+    // ───────────── 常數（D-055） ─────────────
+
+    /// <summary>最上層的 const：名稱、值必須是常數運算式，並依序算出值。</summary>
+    private void CollectConsts(ScriptNode script)
+    {
+        var decls = script.Body.OfType<ConstDecl>().ToList();
+        var allNames = decls.Select(c => c.Name).ToHashSet();
+        _laterConstRefs.Clear();
+        foreach (var c in decls)
+        {
+            string? conflict =
+                _consts.TryGetValue(c.Name, out var prev) ? $"常數 '{c.Name}' 重複宣告（第 {prev.Decl.Span.StartLine} 行已經宣告）"
+                : _declaredDevices.Contains(c.Name) ? $"常數 '{c.Name}' 和裝置同名；常數、裝置、副程式與變數共用同一個命名空間"
+                : _subs.Find(c.Name) is not null ? $"常數 '{c.Name}' 和副程式同名；常數、裝置、副程式與變數共用同一個命名空間"
+                : ErrorVariables.Any(v => v.Name == c.Name) ? $"'{c.Name}' 是 catch 的錯誤變數，不能當常數名稱"
+                : null;
+            if (conflict is not null)
+            {
+                Error(DiagnosticCodes.InvalidConst, conflict, c.NameSpan);
+                continue;
+            }
+
+            var info = new ConstInfo { Decl = c, Type = StaticType.Unknown };
+            if (ConstProblem(c, allNames) is { } problem)
+                Error(DiagnosticCodes.InvalidConst, problem.Message, problem.Span);
+            else if (ConstEval.Evaluate(c.Value, ConstValue) is { } value)
+                (info.Value, info.Type) = (value, TypeOfValue(value));
+            else
+                Error(DiagnosticCodes.InvalidConst, $"常數 '{c.Name}' 的值算不出來（型別不符、整數溢位或除以 0）", c.Value.Span);
+            _consts[c.Name] = info;
+        }
+        // 被前面的常數（錯誤地）引用的常數不再另外報未使用
+        foreach (var name in _laterConstRefs)
+            if (_consts.TryGetValue(name, out var referenced)) referenced.Used = true;
+    }
+
+    private readonly HashSet<string> _laterConstRefs = new();
+
+    /// <summary>const 的值裡不能出現的東西：讀位址、變數、elapsed、呼叫、插值、後面才宣告的常數。</summary>
+    private (string Message, SourceSpan Span)? ConstProblem(ConstDecl c, HashSet<string> allConstNames)
+    {
+        foreach (var e in SubTable.Descendants(c.Value))
+        {
+            switch (e)
+            {
+                case RegRef r:
+                    return ($"常數的值不能讀取位址（{r.Display}）；要用讀到的值請用 let", r.Span);
+                case ElapsedExpr:
+                    return ("常數的值不能用 elapsed（執行時才知道）；請用 let", e.Span);
+                case CallExpr call:
+                    return ("常數的值不能呼叫副程式；請用 let", call.Span);
+                case StringLiteral s when s.PlainText is null:
+                    return ("常數的字串不能有插值；請直接寫出文字", s.Span);
+                case VarExpr v when _consts.TryGetValue(v.Name, out var earlier):
+                    earlier.Used = true;
+                    break;
+                case VarExpr v when allConstNames.Contains(v.Name):
+                    _laterConstRefs.Add(v.Name);
+                    return (v.Name == c.Name
+                        ? $"常數 '{v.Name}' 的值不能用到自己"
+                        : $"常數 '{v.Name}' 在後面才宣告；常數的值只能用前面已宣告的常數", v.Span);
+                case VarExpr v:
+                    return (_allVariables.Contains(v.Name)
+                        ? $"常數的值不能用變數 '{v.Name}'；請用 let"
+                        : $"未定義的名稱 '{v.Name}'", v.Span);
+            }
+        }
+        return null;
+    }
+
+    private static StaticType TypeOfValue(object v) => v switch
+    {
+        long => StaticType.Int,
+        double => StaticType.Float,
+        bool => StaticType.Bool,
+        TimeSpan => StaticType.Duration,
+        string => StaticType.String,
+        object[] => StaticType.Array,
+        _ => StaticType.Unknown,
+    };
+
+    /// <summary>名稱在這裡是常數：沒有同名的區域變數或參數（D-055）。</summary>
+    private ConstInfo? ConstOf(string name) => Lookup(name) is null && _consts.TryGetValue(name, out var c) ? c : null;
+
+    /// <summary>給 ConstEval 用：常數的值；不是常數或值算不出來時為 null。</summary>
+    private object? ConstValue(string name) => ConstOf(name)?.Value;
+
+    /// <summary>常數折疊（含常數）。</summary>
+    private object? Fold(Expr e) => ConstEval.Evaluate(e, ConstValue);
 
     // ───────────── helpers ─────────────
 
@@ -202,6 +308,13 @@ public sealed class Analyzer
             case LetStmt l:
                 if (l.Value is CallExpr call) CheckCall(call, needValue: true);
                 else CheckExpr(l.Value);
+                if (ConstOf(l.Name) is { } constant)
+                {
+                    constant.Used = true;
+                    Error(DiagnosticCodes.AssignToConst,
+                        $"'{l.Name}' 是常數（第 {constant.Decl.Span.StartLine} 行），不能用 let 重新指定；要會變的值請換一個變數名稱", l.NameSpan);
+                    break;
+                }
                 if (Lookup(l.Name) is { ReadOnly: true })
                 {
                     Error(DiagnosticCodes.AssignToErrorVariable, $"{l.Name} 是 catch 內的唯讀錯誤變數，不能指定", l.NameSpan);
@@ -220,7 +333,7 @@ public sealed class Analyzer
                 if (w.Every is { } ev) { CheckExpr(ev); RequireDuration(ev, "every"); }
                 if (w.Timeout is { } to) { CheckExpr(to); RequireDuration(to, "timeout"); }
                 if (w.HoldFor is { } hold && w.Timeout is { } limit
-                    && ConstEval.Evaluate(hold) is TimeSpan holdT && ConstEval.Evaluate(limit) is TimeSpan limitT && holdT > limitT)
+                    && Fold(hold) is TimeSpan holdT && Fold(limit) is TimeSpan limitT && holdT > limitT)
                     Error(DiagnosticCodes.HoldLongerThanTimeout,
                         $"for {Format(holdT)} 比 timeout {Format(limitT)} 長，條件不可能在逾時前持續成立那麼久", hold.Span);
                 if (w.ElseFail is { } wf) CheckStmt(wf);
@@ -252,7 +365,13 @@ public sealed class Analyzer
                 CheckLoopBlocking(r.Body, null, r.Span, "repeat");
                 _loopDepth++;
                 PushScope();
-                if (r.IndexName is { } idx) Declare(idx, r.IndexSpan!.Value, StaticType.Int);
+                if (r.IndexName is { } idx && ConstOf(idx) is { } idxConst)
+                {
+                    idxConst.Used = true;
+                    Error(DiagnosticCodes.AssignToConst,
+                        $"'{idx}' 是常數（第 {idxConst.Decl.Span.StartLine} 行），不能當 repeat 的計數變數", r.IndexSpan!.Value);
+                }
+                else if (r.IndexName is { } idx2) Declare(idx2, r.IndexSpan!.Value, StaticType.Int);
                 BlockScoped(r.Body);
                 PopScope();
                 _loopDepth--;
@@ -262,7 +381,7 @@ public sealed class Analyzer
                 if (w.Timeout is { } wt) { CheckExpr(wt); RequireDuration(wt, "timeout"); }
                 if (_inFinally)
                     Error(DiagnosticCodes.InvalidInFinally, "finally 內不可使用 while", w.Span);
-                if (ConstEval.EvaluateTruthiness(w.Condition) == true)
+                if (ConstEval.EvaluateTruthiness(w.Condition, ConstValue) == true)
                     Warn(DiagnosticCodes.WhileTrue, "while 條件永遠成立，建議改用 loop { }", w.Condition.Span);
                 CheckLoopBlocking(w.Body, w.Condition, w.Span, "while");
                 _loopDepth++;
@@ -291,6 +410,11 @@ public sealed class Analyzer
                     Error(DiagnosticCodes.RetryOutsideCatch, "retry 必須在 catch 區塊內", r.Span);
                 else if (_inFinally)
                     Error(DiagnosticCodes.InvalidInFinally, "finally 內不可使用 retry", r.Span);
+                break;
+            case ConstDecl c:
+                // 最上層的 const 不會走到這裡（CollectConsts 另外處理）
+                Error(DiagnosticCodes.InvalidConst, "const 只能寫在檔案最上層，不能放在區塊、finally 或 sub 內", c.Span);
+                CheckExpr(c.Value);
                 break;
             case SubDecl d:
                 // 最上層的 sub 不會走到這裡（Run 另外處理）
@@ -339,6 +463,8 @@ public sealed class Analyzer
                     Error(DiagnosticCodes.InvalidSubName, $"參數 '{p.Name}' 和裝置同名；請換一個名稱（例如 dev）", p.Span);
                 else if (_subs.Find(p.Name) is not null)
                     Error(DiagnosticCodes.InvalidSubName, $"參數 '{p.Name}' 和副程式同名", p.Span);
+                else if (_consts.ContainsKey(p.Name))
+                    Error(DiagnosticCodes.InvalidSubName, $"參數 '{p.Name}' 和常數同名；副程式看得到常數，請換一個參數名稱", p.Span);
                 else if (ErrorVariables.Any(v => v.Name == p.Name))
                     Error(DiagnosticCodes.InvalidSubName, $"'{p.Name}' 是 catch 的錯誤變數，不能當參數名稱", p.Span);
             }
@@ -409,7 +535,8 @@ public sealed class Analyzer
         if (_subs.Find(call.Name) is not { } sub)
         {
             Error(DiagnosticCodes.InvalidSubName,
-                Lookup(call.Name) is not null || _allVariables.Contains(call.Name)
+                ConstOf(call.Name) is not null ? $"'{call.Name}' 是常數，不是副程式"
+                : Lookup(call.Name) is not null || _allVariables.Contains(call.Name)
                     ? $"'{call.Name}' 是變數，不是副程式"
                     : $"未定義的副程式 '{call.Name}'（用 sub {call.Name}(…) {{ }} 定義）",
                 call.NameSpan);
@@ -736,6 +863,7 @@ public sealed class Analyzer
                     Error(DiagnosticCodes.InvalidDeviceParam,
                         $"'{v.Name}' 是裝置參數，只能當成前綴（{v.Name}.hr[…]）或傳給另一個副程式的裝置參數", v.Span);
                 else if (Lookup(v.Name) is { } info) info.Used = true;
+                else if (_consts.TryGetValue(v.Name, out var constant)) constant.Used = true;
                 else if (_currentSub is not null && _allVariables.Contains(v.Name))
                     Error(DiagnosticCodes.UndeclaredVariable,
                         $"變數 '{v.Name}' 尚未宣告；副程式看不到主程式的變數，請用參數傳進來", v.Span);
@@ -802,8 +930,8 @@ public sealed class Analyzer
         }
 
         // 常數位址檢查
-        var a = ConstEval.EvaluateInt(r.Index);
-        var b = r.RangeEnd is null ? a : ConstEval.EvaluateInt(r.RangeEnd);
+        var a = ConstEval.EvaluateInt(r.Index, ConstValue);
+        var b = r.RangeEnd is null ? a : ConstEval.EvaluateInt(r.RangeEnd, ConstValue);
         // 副程式本體：在每一個呼叫時的 addressing 下都要合法（兩種都有時是 1–65535）
         var oneBased = _currentAddressing?.Contains(true) ?? _oneBased;
         var zeroBased = _currentAddressing?.Contains(false) ?? !_oneBased;
@@ -908,7 +1036,7 @@ public sealed class Analyzer
             case ElapsedExpr: return StaticType.Duration;
             case StringLiteral: return StaticType.String;
             case ArrayExpr: return StaticType.Array;
-            case VarExpr v: return Lookup(v.Name)?.Type ?? StaticType.Unknown;
+            case VarExpr v: return Lookup(v.Name)?.Type ?? ConstOf(v.Name)?.Type ?? StaticType.Unknown;
             case RegRef r:
                 if (r.Type == DataType.Ascii) return StaticType.String;   // 範圍也是一個字串（D-047）
                 if (r.IsRange) return StaticType.Array;

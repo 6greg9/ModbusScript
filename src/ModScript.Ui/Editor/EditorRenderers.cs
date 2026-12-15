@@ -164,7 +164,8 @@ internal sealed class LineStateRenderer(EditorViewModel vm, Func<EditorPalette> 
                 dc.DrawRectangle(palette().PausedFill, null, rect);
                 dc.DrawRectangle(palette().PausedBar, null, new Rect(0, top, 3, visual.Height));
             }
-            else if (palette().ForStatus(t.StatusOf(line)) is { } brush)
+            else if (t.StatusOf(line) is var status && (status != LineStatus.Done || vm.ShowDoneLines)
+                     && palette().ForStatus(status) is { } brush)
             {
                 dc.DrawRectangle(brush, null, rect);
             }

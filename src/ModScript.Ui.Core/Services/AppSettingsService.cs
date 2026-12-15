@@ -18,6 +18,9 @@ public sealed record AppSettings
 
     /// <summary>執行時編輯器自動捲動到目前執行的行（預設開啟）。</summary>
     public bool FollowExecution { get; init; } = true;
+
+    /// <summary>編輯器用綠色標示已執行完成的行（預設開啟）。</summary>
+    public bool ShowDoneLines { get; init; } = true;
 }
 
 public interface IAppSettingsService

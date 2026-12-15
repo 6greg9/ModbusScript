@@ -62,6 +62,12 @@ public sealed partial class EditorViewModel : ObservableObject, IDisposable
         if (value && Tracker.CurrentLine is { } line) Reveal(line);
     }
 
+    /// <summary>用綠色標示這次執行已完成的行；關掉時只畫執行中、等待、失敗、停止與暫停。</summary>
+    [ObservableProperty]
+    private bool _showDoneLines = true;
+
+    partial void OnShowDoneLinesChanged(bool value) => NotifyVisualsChanged();
+
     [ObservableProperty]
     private IReadOnlyList<Diagnostic> _diagnostics = [];
 

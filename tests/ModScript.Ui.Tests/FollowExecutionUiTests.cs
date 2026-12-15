@@ -6,9 +6,51 @@ using static ModScript.Ui.Tests.TestSupport;
 
 namespace ModScript.Ui.Tests;
 
-/// <summary>「跟隨執行」：在編輯器標題列，選擇記在 settings.json。</summary>
+/// <summary>編輯器標題列的「跟隨執行」與「已執行」：選擇記在 settings.json。</summary>
 public class FollowExecutionUiTests
 {
+    [Fact]
+    public Task ShowDoneLines_LoadsPersistsAndRedraws() => OnDispatcher(s =>
+    {
+        var settings = new FakeSettings(new AppSettings { ShowDoneLines = false });
+        using var vm = VmFixture.Create(s, settings: settings).Vm;
+        Assert.False(vm.Editor.ShowDoneLines);
+        Assert.Equal(0, settings.UpdateCount);
+
+        int redraws = 0;
+        vm.Editor.VisualsChanged += (_, _) => redraws++;
+        vm.Editor.ShowDoneLines = true;
+        Assert.True(settings.Current.ShowDoneLines);
+        Assert.Equal(1, redraws);                              // 切換後立即重畫，不用等下一個事件
+        Assert.True(settings.Current.FollowExecution);         // 不影響另一個設定
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public void ShowDoneLines_DefaultsToOn() => Assert.True(new AppSettings().ShowDoneLines);
+
+    [Fact]
+    public Task ShowDoneLinesCheck_BindsToEditor() => OnDispatcher(async s =>
+    {
+        using var vm = VmFixture.Create(s).Vm;
+        var window = new MainWindow(vm) { ShowInTaskbar = false };
+        window.Show();
+        try
+        {
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            var check = window.FindControl<CheckBox>("ShowDoneLinesCheck")!;
+            Assert.True(check.IsVisible);
+            Assert.True(check.IsChecked);
+            check.IsChecked = false;
+            Assert.False(vm.Editor.ShowDoneLines);
+        }
+        finally
+        {
+            window.Close();
+            await WaitUntil(() => !window.IsVisible);
+        }
+    });
+
     [Fact]
     public Task Setting_LoadsAndPersists() => OnDispatcher(s =>
     {

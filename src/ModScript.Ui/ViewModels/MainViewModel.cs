@@ -86,10 +86,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _schedulers = schedulers;
         Editor = editor;
         Editor.FollowExecution = settings.Current.FollowExecution;
+        Editor.ShowDoneLines = settings.Current.ShowDoneLines;
         Editor.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(EditorViewModel.FollowExecution))
                 _settings.Update(s => s with { FollowExecution = Editor.FollowExecution });
+            else if (e.PropertyName == nameof(EditorViewModel.ShowDoneLines))
+                _settings.Update(s => s with { ShowDoneLines = Editor.ShowDoneLines });
         };
         Packets = packets;
         Output = output;

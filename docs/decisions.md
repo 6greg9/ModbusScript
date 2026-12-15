@@ -1151,7 +1151,7 @@ if hr[7] == MODE_RUN {
 ## GUI 版面
 
 **D-053 封包面板移到下方分頁**
-原本封包面板在編輯器右邊（佔約 2/5 寬），輸出與問題在下方分頁。改成封包成為下方的第二個分頁：「輸出 · 封包 · 問題」，下方區塊佔滿整個寬度。編輯器右邊仍保留一欄（可拖曳分隔線調整寬度），目前是空的，留給之後規劃的功能。
+原本封包面板在編輯器右邊（佔約 2/5 寬），輸出與問題在下方分頁。改成封包成為下方的第二個分頁：「輸出 · 封包 · 問題」，下方區塊佔滿整個寬度。編輯器右邊仍保留一欄（可拖曳分隔線調整寬度），目前是空的，留給之後規劃的功能。（這一欄後來由 D-056 拿掉。）
 
 理由：
 
@@ -1165,10 +1165,10 @@ if hr[7] == MODE_RUN {
 - 分頁沒顯示時新增的項目不會捲動；切到「輸出」或「封包」時捲到最新一筆（封包要「自動捲動」勾選）。
 - 下方區塊預設約佔 3/10 高度；版面由 D-054 的 Dock 建立。
 - snapshot 模式（D-038）加上 `--tab output|packets|problems`；`docs/images/` 的截圖重新產生。
-- 測試：`tests/ModScript.Ui.Tests/MainWindowTests.cs`（右邊保留欄與封包分頁的位置、切換分頁時捲到最新一筆）、`MainViewModelTests.cs`（切到「問題」分頁）。
+- 測試：`tests/ModScript.Ui.Tests/MainWindowTests.cs`（編輯器寬度與封包分頁的位置、切換分頁時捲到最新一筆）、`MainViewModelTests.cs`（切到「問題」分頁）。
 
 **D-054 主要區域改用 Dock 停靠版面**
-主要區域（編輯器、右邊保留欄、下方「輸出 · 封包 · 問題」）改用 [Dock](https://github.com/wieslawsoltes/Dock)（`Dock.Avalonia`、`Dock.Model.Mvvm`、`Dock.Avalonia.Themes.Fluent`，12.2.0，MIT）排版，取代原本的 Grid + GridSplitter + TabControl。版面和 D-053 相同。
+主要區域（編輯器、右邊保留欄〔D-056 拿掉〕、下方「輸出 · 封包 · 問題」）改用 [Dock](https://github.com/wieslawsoltes/Dock)（`Dock.Avalonia`、`Dock.Model.Mvvm`、`Dock.Avalonia.Themes.Fluent`，12.2.0，MIT）排版，取代原本的 Grid + GridSplitter + TabControl。版面和 D-053 相同。
 
 理由：
 
@@ -1182,7 +1182,17 @@ if hr[7] == MODE_RUN {
 實作備註：
 
 - `src/ModScript.Ui/Docking/MainDock.cs`：`MainDockFactory` 建立版面，並雙向同步 `MainViewModel.SelectedBottomTab` 和目前開著的下方面板、檔名與問題數到分頁標題。`PaneViewLocator` 把面板對應到 `Views/Panes/` 的畫面；面板的 DataContext 是 `MainViewModel`，綁定和原本相同。
-- 右邊保留欄的 `ToolDock` 用 `GripMode.Hidden`，不顯示標題列。
 - 清單面板掛上視覺樹時捲到最新一筆（`PaneScroll`）：Dock 切換分頁時會重新掛上面板，所以不需要分頁切換事件。
 - 編輯器面板掛上時才接上 `EditorViewModel`，並告訴主視窗目前的編輯器（F9、Ctrl+Shift+F、狀態列游標位置用）。Dock 移動編輯器時沿用同一個控制項。快捷鍵仍掛在主視窗。
-- 測試：面板在 Dock 的範本裡、而且延後建立，不能用 `window.FindControl`；用 `TestSupport.Find<T>` 在視覺樹裡等到控制項出現。`MainWindowTests.EditorMovedToAnotherDock_KeepsEditorBehavior` 用 Dock 的 API 把編輯器移到右邊那一欄，確認 F9 與游標位置仍正常。`ThemeTests` 檢查 `Views/Panes/` 用到的 `DynamicResource` 都在色彩字典裡。
+- 測試：面板在 Dock 的範本裡、而且延後建立，不能用 `window.FindControl`；用 `TestSupport.Find<T>` 在視覺樹裡等到控制項出現。`MainWindowTests.EditorMovedToAnotherDock_KeepsEditorBehavior` 用 Dock 的 API 把編輯器移到下方的分頁群組，確認 F9 與游標位置仍正常。`ThemeTests` 檢查 `Views/Panes/` 用到的 `DynamicResource` 都在色彩字典裡。
+
+**D-056 拿掉編輯器右邊的保留欄**
+D-053 在編輯器右邊留了一欄（約佔上方寬度的 2/5）給之後的功能，但一直是空的。拿掉之後編輯器佔滿上方寬度，下方仍是「輸出 · 封包 · 問題」。
+
+理由：
+
+- 空的一欄佔掉 4 成寬度，編輯器只剩 6 成，長的陳述句（`wait … for … every … timeout … else fail "…"`）容易超出畫面。
+- 當初保留位置是怕之後加面板時版面要大改。改用 Dock（D-054）之後，新增面板只要在 `MainDockFactory.CreateLayout` 多建一個 `ToolDock`，不需要預先留位置。
+- 之後最可能放在右邊的是變數監看（暫停時列出目前看得到的變數與常數），到時候再另外決定。
+
+實作備註：`MainDockFactory` 拿掉 `Side` 面板與 `SideDock`，編輯器的 `DocumentDock` 和下方的 `ToolDock` 直接放在同一個垂直的 `ProportionalDock`（約 7 : 3）。測試改成檢查編輯器佔滿寬度、沒有保留欄；移動編輯器的測試改移到下方的分頁群組。截圖重新產生。

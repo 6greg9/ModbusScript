@@ -100,7 +100,7 @@ public class MainWindowTests
     });
 
     [Fact]
-    public Task Layout_SidePanelReserved_PacketsInBottomTabs() => OnDispatcher(async s =>
+    public Task Layout_EditorFullWidth_PacketsInBottomTabs() => OnDispatcher(async s =>
     {
         using var vm = VmFixture.Create(s).Vm;
         var window = new MainWindow(vm) { ShowInTaskbar = false, Width = 1440, Height = 900 };
@@ -108,14 +108,11 @@ public class MainWindowTests
         try
         {
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-            // D-053：編輯器右邊保留一欄；封包是下方的第二個分頁
-            var side = await Find<Border>(window, "SidePanel");
+            // D-053：編輯器佔滿寬度（右邊不再保留一欄）；封包是下方的第二個分頁
             var editor = await Find<ScriptEditor>(window, "ScriptEditor");
-            Assert.True(side.IsVisible);
-            await WaitUntil(() => side.Bounds.Width > 200 && editor.Bounds.Width > 0);   // Dock 版面排好之後
-            var sideLeft = side.TranslatePoint(new Point(0, 0), window)!.Value.X;
-            var editorRight = editor.TranslatePoint(new Point(editor.Bounds.Width, 0), window)!.Value.X;
-            Assert.True(sideLeft > editorRight);
+            await WaitUntil(() => editor.Bounds.Width > 0);   // Dock 版面排好之後
+            Assert.InRange(editor.Bounds.Width, window.Width - 60, window.Width);
+            Assert.Null(Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(window).OfType<Control>().FirstOrDefault(c => c.Name == "SidePanel"));
 
             // 下方分頁：輸出 · 封包 · 問題，順序和 MainViewModel 的分頁索引一致
             var dock = window.Dock!;
@@ -147,15 +144,15 @@ public class MainWindowTests
             var before = await Find<ScriptEditor>(window, "ScriptEditor");
             Assert.Same(vm.Editor, before.ViewModel);
 
-            // Dock 試用：把編輯器拖到右邊那一欄，面板會重新建立
+            // 把編輯器拖到下方的分頁群組（和輸出、封包、問題放在一起）
             var dock = window.Dock!;
-            var side = Assert.IsAssignableFrom<Dock.Model.Core.IDock>(dock.Side.Owner);
-            dock.MoveDockable(Assert.IsAssignableFrom<Dock.Model.Core.IDock>(dock.Editor.Owner), side, dock.Editor, dock.Side);
+            var bottom = Assert.IsAssignableFrom<Dock.Model.Core.IDock>(dock.Output.Owner);
+            dock.MoveDockable(Assert.IsAssignableFrom<Dock.Model.Core.IDock>(dock.Editor.Owner), bottom, dock.Editor, dock.Output);
             dock.SetActiveDockable(dock.Editor);
-            // Dock 會沿用同一個編輯器控制項（也可能重建）；不論哪一種，都要在右邊那一欄、接著同一個 VM
+            // Dock 會沿用同一個編輯器控制項（也可能重建）；不論哪一種，都要在下方、接著同一個 VM
             ScriptEditor? after = null;
             await WaitUntil(() => (after = window.ActiveEditor?.Editor) is { IsEffectivelyVisible: true } ed
-                && ed.TranslatePoint(new Point(0, 0), window) is { X: > 700 });
+                && ed.TranslatePoint(new Point(0, 0), window) is { Y: > 500 });
             Assert.Same(vm.Editor, after!.ViewModel);
             if (after != before) Assert.Null(before.ViewModel);   // 重建時舊的要解開，不會重複繪製或收事件
 

@@ -7,9 +7,9 @@ using ModScript.Ui.ViewModels;
 
 namespace ModScript.Ui.Docking;
 
-// ───────────── 可停靠的面板（Dock 試用） ─────────────
+// ───────────── 可停靠的面板（D-054） ─────────────
 
-/// <summary>面板共用的設定：只能在主視窗內拖曳停靠，不能關閉、浮動或釘選（試用範圍）。</summary>
+/// <summary>面板共用的設定：只能在主視窗內拖曳停靠，不能關閉、浮動或釘選（D-054 的範圍）。</summary>
 internal interface IPane
 {
     MainViewModel Main { get; }
@@ -46,7 +46,7 @@ internal sealed class PaneTool : Tool, IPane
 }
 
 /// <summary>
-/// 主視窗的停靠版面：上方是編輯器與右邊保留的一欄，下方是「輸出 · 封包 · 問題」。
+/// 主視窗的停靠版面：上方是編輯器（佔滿寬度），下方是「輸出 · 封包 · 問題」。
 /// 同步 MainViewModel 的 <see cref="MainViewModel.SelectedBottomTab"/>、檔名與問題數到面板。
 /// </summary>
 internal sealed class MainDockFactory : Factory
@@ -60,14 +60,12 @@ internal sealed class MainDockFactory : Factory
         Output = new PaneTool(main, "Output", "輸出");
         Packets = new PaneTool(main, "Packets", "封包");
         Problems = new PaneTool(main, "Problems", main.Problems.Header);
-        Side = new PaneTool(main, "Side", "保留");
     }
 
     public EditorDocument Editor { get; }
     public PaneTool Output { get; }
     public PaneTool Packets { get; }
     public PaneTool Problems { get; }
-    public PaneTool Side { get; }
 
     /// <summary>下方分頁的順序，和 MainViewModel 的分頁索引對應。</summary>
     private PaneTool[] BottomTools => [Output, Packets, Problems];
@@ -77,20 +75,11 @@ internal sealed class MainDockFactory : Factory
         var documents = new DocumentDock
         {
             Id = "Documents",
-            Proportion = 0.6,
+            Proportion = 0.7,
             IsCollapsable = false,
             CanCreateDocument = false,
             ActiveDockable = Editor,
             VisibleDockables = CreateList<IDockable>(Editor),
-        };
-        var side = new ToolDock
-        {
-            Id = "SideDock",
-            Proportion = 0.4,
-            Alignment = Alignment.Right,
-            GripMode = GripMode.Hidden,   // 保留欄還沒有內容，不顯示標題列
-            ActiveDockable = Side,
-            VisibleDockables = CreateList<IDockable>(Side),
         };
         var bottom = new ToolDock
         {
@@ -100,16 +89,10 @@ internal sealed class MainDockFactory : Factory
             ActiveDockable = Output,
             VisibleDockables = CreateList<IDockable>(Output, Packets, Problems),
         };
-        var top = new ProportionalDock
-        {
-            Proportion = 0.7,
-            Orientation = Orientation.Horizontal,
-            VisibleDockables = CreateList<IDockable>(documents, new ProportionalDockSplitter(), side),
-        };
         var main = new ProportionalDock
         {
             Orientation = Orientation.Vertical,
-            VisibleDockables = CreateList<IDockable>(top, new ProportionalDockSplitter(), bottom),
+            VisibleDockables = CreateList<IDockable>(documents, new ProportionalDockSplitter(), bottom),
         };
 
         var root = CreateRootDock();
@@ -173,7 +156,6 @@ internal sealed class PaneViewLocator : Avalonia.Controls.Templates.IDataTemplat
         PaneTool { Id: "Output" } t => new Views.Panes.OutputPane { DataContext = t.Main },
         PaneTool { Id: "Packets" } t => new Views.Panes.PacketsPane { DataContext = t.Main },
         PaneTool { Id: "Problems" } t => new Views.Panes.ProblemsPane { DataContext = t.Main },
-        PaneTool { Id: "Side" } => new Avalonia.Controls.Border { Name = "SidePanel" },   // 保留給之後的功能（D-053）
         _ => null,
     };
 

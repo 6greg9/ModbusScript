@@ -162,7 +162,6 @@
                     <Button Classes="toolButton" Command="{Binding Editor.ClearBreakpointsCommand}" ToolTip.Tip="清除所有斷點">
                         <TextBlock Text="清除斷點" />
                     </Button>
-                    <CheckBox Classes="toolCheck" IsChecked="{Binding Editor.FollowExecution}" Content="跟隨執行" ToolTip.Tip="執行時自動捲動到目前的行" />
                     <CheckBox Classes="toolCheck" IsChecked="{Binding UseSimulator}" IsEnabled="{Binding IsIdle}" Content="模擬裝置"
                               ToolTip.Tip="使用記憶體內的模擬裝置，不連線到真實 PLC" />
                     <Border Classes="toolSeparator" />
@@ -212,9 +211,14 @@
                 <DockPanel>
                     <Border DockPanel.Dock="Top" Classes="panelHeader">
                         <DockPanel>
-                            <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource MutedText}"
+                            <CheckBox x:Name="FollowExecutionCheck" DockPanel.Dock="Right" Content="跟隨執行" IsChecked="{Binding Editor.FollowExecution}"
+                                      VerticalAlignment="Center" FontSize="12" Margin="12,0,0,0"
+                                      ToolTip.Tip="執行時自動捲動到目前執行的行；取消後行高亮照常移動，但不會捲動（選擇會記住）" />
+                            <TextBlock DockPanel.Dock="Left" Classes="panelTitle" Text="{Binding DocumentName}" />
+                            <!-- 窄的時候先截短快捷鍵提示，檔名保持完整 -->
+                            <TextBlock VerticalAlignment="Center" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" Margin="12,0,0,0"
+                                       FontSize="11.5" Foreground="{DynamicResource MutedText}"
                                        Text="F5 執行 · F10 單步 · F11 進入 · Shift+F11 跳出 · F9 斷點 · Shift+F5 停止" />
-                            <TextBlock Classes="panelTitle" Text="{Binding DocumentName}" />
                         </DockPanel>
                     </Border>
                     <ed:ScriptEditor x:Name="ScriptEditor" ViewModel="{Binding Editor}" IsDark="{Binding IsDarkTheme}" />

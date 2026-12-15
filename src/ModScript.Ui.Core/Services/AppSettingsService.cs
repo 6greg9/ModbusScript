@@ -15,6 +15,9 @@ public sealed record AppSettings
 
     /// <summary>log 檔包含封包與 wait 輪詢（預設關閉）。</summary>
     public bool LogIncludesPackets { get; init; }
+
+    /// <summary>執行時編輯器自動捲動到目前執行的行（預設開啟）。</summary>
+    public bool FollowExecution { get; init; } = true;
 }
 
 public interface IAppSettingsService

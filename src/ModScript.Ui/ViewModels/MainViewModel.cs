@@ -85,6 +85,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _dialogs = dialogs;
         _schedulers = schedulers;
         Editor = editor;
+        Editor.FollowExecution = settings.Current.FollowExecution;
+        Editor.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(EditorViewModel.FollowExecution))
+                _settings.Update(s => s with { FollowExecution = Editor.FollowExecution });
+        };
         Packets = packets;
         Output = output;
         Problems = problems;

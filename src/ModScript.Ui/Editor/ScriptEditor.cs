@@ -68,6 +68,7 @@ public sealed class ScriptEditor : ContentControl
         Editor.TextArea.TextEntering += OnTextEntering;
         Editor.TextArea.TextEntered += OnTextEntered;
         Editor.TextArea.AddHandler(KeyDownEvent, OnPreviewKeyDown, RoutingStrategies.Tunnel);
+        InputMethod = InputMethodSupport.Attach(Editor.TextArea);   // 顯示注音等輸入法組字中的文字
         ApplyPalette(EditorPalette.Light);
         Editor.TextArea.ContextMenu = CreateContextMenu();
         Content = Editor;
@@ -174,9 +175,13 @@ public sealed class ScriptEditor : ContentControl
 
     internal EditorPalette Palette => _palette;
 
+    /// <summary>輸入法 client（組字顯示）。</summary>
+    internal EditorInputMethodClient InputMethod { get; }
+
     private void ApplyPalette(EditorPalette p)
     {
         _palette = p;
+        InputMethod.Layer.BackgroundBrush = p.Background;
         Editor.Background = p.Background;
         Editor.Foreground = p.Foreground;
         Editor.LineNumbersForeground = p.LineNumbers;

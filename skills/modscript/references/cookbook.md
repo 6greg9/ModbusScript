@@ -137,13 +137,13 @@ loop {
 let failures = 0
 try {
     connect tcp "192.168.1.10:502" timeout 2s
-    let failures = 0
+    failures = 0
     loop {
         log "壓力 = {ir[0]:f32} bar"
         delay 1s
     }
 } catch comm {
-    let failures = failures + 1
+    failures = failures + 1
     log "通訊中斷（第 {failures} 次，{error_code}）：{error_message}"
     if failures >= 60 {
         fail "連續 60 次通訊失敗"
@@ -163,7 +163,7 @@ connect tcp "192.168.1.10:502"
 
 let count = 0
 while hr[50] != 0 timeout 20s {
-    let count = count + 1
+    count = count + 1
     delay 200ms
 }
 log "等了 {count} 次"
@@ -230,14 +230,14 @@ sub ramp_to(dev, target, step) {
     let v = dev.hr[0]
     while v != target timeout 30s {
         if v < target {
-            let v = v + step
+            v = v + step
             if v > target {
-                let v = target
+                v = target
             }
         } else {
-            let v = v - step
+            v = v - step
             if v < target {
-                let v = target
+                v = target
             }
         }
         dev.hr[0] = v
@@ -259,7 +259,7 @@ connect tcp "192.168.1.10:502"
 sub average(addr, n) {
     let sum = 0
     repeat n {
-        let sum = sum + ir[addr]
+        sum = sum + ir[addr]
         delay 100ms
     }
     return sum / n
@@ -356,7 +356,7 @@ loop {
     let v = ir[0]                               // 每秒讀一次
     if elapsed - last >= 1m {                   // 每分鐘寫一次彙總
         hr[300] = v
-        let last = last + 1m
+        last = last + 1m
     }
     delay 1s
 }

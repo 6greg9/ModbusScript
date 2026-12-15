@@ -14,7 +14,7 @@ let failures = 0
 try {
     connect tcp "192.168.1.87:502" unit 1 timeout 1s
     log "已連線"
-    let failures = 0                // 連上了就把失敗次數歸零
+    failures = 0                    // 連上了就把失敗次數歸零
 
     // init ,  reset
 
@@ -48,7 +48,7 @@ try {
         delay 1s
     }
 } catch comm {
-    let failures = failures + 1
+    failures = failures + 1
     log "通訊失敗第 {failures} 次（{error_code}）：{error_message}"
     if failures >= MAX_FAILURES {
         fail "連續 {MAX_FAILURES} 次通訊失敗，放棄"

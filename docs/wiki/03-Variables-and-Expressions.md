@@ -2,25 +2,26 @@
 
 [← 上一頁：位址與資料型別](02-Addresses-and-Types.md) ｜ [目錄](Home.md) ｜ [下一頁：等待與流程控制 →](04-Control-Flow.md)
 
-## 變數：`let`
+## 變數：`let` 與 `=`
 
 ```mbs
 connect tcp "192.168.1.10:502"
 
 let target = 1500                   // 宣告
 let speed = ir[10]                  // 把讀到的值存起來
-let target = target + 100           // 再 let 一次同名變數 = 重新指定
+target = target + 100               // 改值：直接寫 名稱 = …
 hr[200] = target
 log "目標 {target}，目前 {speed}"
 ```
 
+- 第一次用 `let` 宣告，之後改值寫 `target = …`。沒宣告過就直接 `x = 1` 是錯誤（MS1101），打錯字的名稱因此會被抓到。`let target = …` 再寫一次也可以改值。
 - 名稱用英文字母、數字、底線，區分大小寫。
 - 關鍵字不能當變數名，例如 `unit`、`timeout`、`delay`、`hr`。
 - 變數存的是**讀的那一刻的值**。`let speed = ir[10]` 之後 `speed` 不會自動更新，要最新值就再讀一次 `ir[10]`。
 
 ### 變數只在區塊內有效
 
-在 `if`、迴圈裡**第一次** `let` 的變數，離開區塊就不見了。要在外面用，先在外面宣告：
+在 `if`、迴圈裡**第一次** `let` 的變數，離開區塊就不見了。要在外面用，先在外面宣告，區塊裡用 `=` 改值：
 
 ```mbs
 connect tcp "192.168.1.10:502"
@@ -28,7 +29,7 @@ connect tcp "192.168.1.10:502"
 let found = -1                      // 先在外層宣告
 repeat 10 as i {
     if hr[100 + i] == 0 {
-        let found = i               // 這裡是重新指定外層的 found
+        found = i                   // 改外層的 found
         break
     }
 }

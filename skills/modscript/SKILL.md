@@ -78,6 +78,7 @@ hr[a..b]                     範圍 → 陣列        hr[n].k   bit 0–15（k �
 hr[n]:u16|i16|u32|i32|f32|f64                    型別（hr、ir）
 
 let x = expr                 宣告 / 重新指定（區塊範圍）
+x = expr                     改已宣告變數的值；沒宣告 → MS1101
 const NAME = expr            常數（最上層）；整個檔案含副程式都看得到；值只能是字面值與前面的常數
 wait cond [for T] [every T] [timeout T] [else fail "msg"]     for：連續成立 T 才算過
 elapsed                      從 script 開始的時間（Duration）；dt / 1ms 換成毫秒數（Int）
@@ -106,10 +107,11 @@ finally { }                  最後、只能一個；不可用 loop/while/無 ti
 | 用迴圈 + 計數判斷「持續成立 10 秒」 | `wait cond for 10s timeout 1m` |
 | `ir[0] = 1`、`di[0] = ON` | `ir`、`di` 唯讀；寫入用 `hr`、`coil` |
 | `let unit = 1`、`let timeout = 5s` | 關鍵字不能當變數名 |
-| 在 `if`/迴圈內 `let` 新變數，區塊外使用 | 先在外層 `let`，區塊內再 `let` 同名即為重新指定 |
+| 在 `if`/迴圈內 `let` 新變數，區塊外使用 | 先在外層 `let`，區塊內用 `x = …` 改值 |
+| `x = 1`（x 還沒宣告）、`i += 1` | 第一次用 `let x = 1`；沒有 `+=`，寫 `i = i + 1` |
 | 迴圈內只有 `let`、`log` | 迴圈必須有 `delay`、`wait` 或位址讀寫（MS2002） |
 | `while true { }` | 用 `loop { }` |
-| `if f(x) > 0`、`hr[0] = f(x)` | 呼叫只能單獨一行或在 `let` 右邊：`let v = f(x)` 再用 `v`（MS1121） |
+| `if f(x) > 0`、`hr[0] = f(x)` | 呼叫只能單獨一行或在 `let` / `x =` 右邊：`let v = f(x)` 再用 `v`（MS1121） |
 | 副程式內用主程式的變數 | 副程式看不到主程式的變數；當參數傳進去，固定的值改用 `const` |
 | `hr[0].n`（n 是變數） | `(hr[0] >> n) & 1` |
 | `~x` 寫回暫存器 | `~x & 0xFFFF`（`~` 是 64 位元） |

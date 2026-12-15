@@ -25,7 +25,7 @@ public static class CompletionCatalog
         ["unit"] = "slave id（1–247）。陳述句 unit n 只切換預設裝置之後請求的 id，不重新連線",
         ["timeout"] = "時間上限，例如 timeout 5s",
         ["option"] = "設定：byteorder、addressing、write_mode、wait_every，從這一行起生效",
-        ["let"] = "宣告變數；外層已有同名變數時是重新指定",
+        ["let"] = "宣告變數；之後改值寫 名稱 = …",
         ["const"] = "宣告常數：const 名稱 = 值，只能寫在檔案最上層；整個檔案（含副程式）都看得到，不能重新指定",
         ["wait"] = "輪詢直到條件成立：wait cond [for T] [every T] [timeout T] [else fail \"msg\"]；沒寫 timeout 會一直等",
         ["for"] = "wait 的條件要連續成立這麼久才算過，例如 wait ir[0] > 500 for 10s timeout 2m",

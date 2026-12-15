@@ -135,7 +135,7 @@ connect tcp "192.168.1.10:502"
 
 let count = 0
 while hr[50] != 0 timeout 20s {
-    let count = count + 1
+    count = count + 1
     delay 200ms
 }
 log "等了 {count} 次"

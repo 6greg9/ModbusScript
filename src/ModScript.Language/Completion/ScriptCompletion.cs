@@ -373,6 +373,7 @@ public static class ScriptCompletion
                 return (null, false);
 
             case "let":
+            case var _ when first.Type == ModScriptLexer.ID && rest.Count >= 2 && rest[1].Text == "=":   // x = …（D-058）
                 int eq = rest.FindIndex(t => t.Text == "=");
                 if (eq < 0) return (null, false);
                 if (eq == rest.Count - 1 && Expression([], state, []) is { } exprItems)   // let x = ▌：也可以是呼叫（D-051）
@@ -562,6 +563,7 @@ public static class ScriptCompletion
         var items = words.Select(w => CompletionCatalog.Keyword(w)).ToList();
         items.AddRange(new[] { "coil", "hr" }.Select(s => CompletionCatalog.Keyword(s, CompletionKind.AddressSpace)));   // 可寫入的空間
         items.AddRange(state.Devices.Select(d => new CompletionItem(d, CompletionKind.Device, CompletionCatalog.DeviceDescription)));
+        items.AddRange(state.VisibleVariables().Select(v => new CompletionItem(v, CompletionKind.Variable, "變數")));   // x = …（D-058）
         items.AddRange(SubItems(state));
         return items;
     }

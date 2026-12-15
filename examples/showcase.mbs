@@ -7,7 +7,7 @@ let failures = 0
 let name = "my_Name"
 try {
     connect tcp "192.168.1.87:502" unit 1 timeout 2s
-    let failures = 0                // 連上了就把外層的失敗計數歸零
+    failures = 0                    // 連上了就把外層的失敗計數歸零
     option byteorder = CDAB         // 32 位元值低字在前（很多 PLC 是這樣）
     option wait_every = 50ms
 
@@ -47,7 +47,7 @@ try {
     let n = 0
     while hr[210] < 3 timeout 2s {
         hr[210] = hr[210] + 1
-        let n = n + 1
+        n = n + 1
     }
     log "while 跑了 {n} 次"
 
@@ -130,7 +130,7 @@ try {
     log "展示完成"
 } catch comm {
     // ── 8. 斷線、逾時、連不上（接真實裝置時才會發生）：等 2 秒後從頭重連 ──
-    let failures = failures + 1
+    failures = failures + 1
     log "通訊失敗第 {failures} 次（{error_code}）：{error_message}"
     if failures >= 5 {
         fail "連續 5 次通訊失敗，放棄"

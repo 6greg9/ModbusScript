@@ -205,6 +205,7 @@ PLC 手冊常寫 `40001`、`30001`、`10001`、`00001`。對應方式：
 | `option key = value` | 見第 6 節，立即生效 |
 | `位址 = expr` | 寫入 |
 | `let name = expr` | 宣告變數；外層已有同名變數時是**重新指定** |
+| `name = expr` | 改**已宣告**變數的值（`let`、`repeat … as`、副程式參數）；還沒宣告 → MS1101。外層有同名變數時改外層的 |
 | `const NAME = expr` | 宣告常數；只能寫在檔案最上層，整個檔案（含副程式）都看得到。見第 5 節「常數」 |
 | `wait cond [for T] [every T] [timeout T] [else fail "msg"]` | 輪詢直到條件成立；預設每 100ms；**沒寫 timeout 會一直等**。有 `for` 時條件要**連續**成立 T 才算過，見第 5 節「時間」 |
 | `delay T` | 等待；T 必須是時間 |
@@ -221,7 +222,7 @@ PLC 手冊常寫 `40001`、`30001`、`10001`、`00001`。對應方式：
 | `retry` | 只能用在 `catch` 內：回到所屬 `try` 的開頭重新執行 |
 | `sub name(a, b) { }` | 定義副程式；只能寫在檔案最上層。見第 5 節「副程式」 |
 | `name(expr, ...)` | 呼叫副程式（單獨一行） |
-| `let x = name(expr, ...)` | 呼叫副程式並取得 `return` 的值 |
+| `let x = name(expr, ...)`、`x = name(expr, ...)` | 呼叫副程式並取得 `return` 的值 |
 | `return [expr]` | 只能用在副程式內：回到呼叫端，可以帶回一個值 |
 | `finally { }` | 只能有一個，必須在檔案**最後**；見第 7 節 |
 
@@ -271,7 +272,7 @@ sub start_inverter(dev, hz) {
 sub average(dev, addr, n) {
     let sum = 0
     repeat n {
-        let sum = sum + dev.ir[addr]
+        sum = sum + dev.ir[addr]
         delay 100ms
     }
     return sum / n
@@ -289,10 +290,10 @@ finally {
 ```
 
 - **定義**：`sub` 只能寫在檔案最上層（不能放在區塊、`finally` 或另一個 `sub` 內），位置不限，可以先呼叫、檔案後面才定義；`finally` 仍然必須在最後。執行時跳過定義本身。
-- **呼叫只能出現在兩個地方**：單獨一行，或 `let x = f(...)` 的整個右邊（MS1121）。`if f(x) > 0`、`wait f(x)`、`hr[0] = f(x)`、`f(g(x))`、`return f(x)`、插值 `{f(x)}` 都不行，先 `let` 再用。
+- **呼叫只能出現在兩個地方**：單獨一行，或 `let x = f(...)` / `x = f(...)` 的整個右邊（MS1121）。`if f(x) > 0`、`wait f(x)`、`hr[0] = f(x)`、`f(g(x))`、`return f(x)`、插值 `{f(x)}` 都不行，先 `let` 再用。
 - **範圍隔離**：本體只看得到參數和自己 `let` 的變數，**看不到主程式的變數**（MS1101）；要用的值當參數傳進去。引數是複製進去的，副程式改不到呼叫端的變數，結果用 `return` 帶回。
 - **裝置參數**：參數在本體內被當成前綴（`dev.hr[0]`）就是裝置參數，呼叫時要傳 `connect … as` 宣告的裝置名稱；把裝置參數當成值、或把裝置傳給一般參數都是 MS1122。預設裝置沒有名稱，不能當引數；本體內不加前綴的位址就是預設裝置。
-- **return**：`return` 結束副程式；`return 值` 帶回一個值。同一個 `sub` 的 `return` 要全部帶值或全部不帶值；沒有回傳值的副程式不能用在 `let` 右邊；主程式不能用 `return`（都是 MS1123）。有回傳值的副程式執行到結尾都沒有 `return` → MS3208。
+- **return**：`return` 結束副程式；`return 值` 帶回一個值。同一個 `sub` 的 `return` 要全部帶值或全部不帶值；沒有回傳值的副程式不能用在 `let` / `x =` 右邊；主程式不能用 `return`（都是 MS1123）。有回傳值的副程式執行到結尾都沒有 `return` → MS3208。
 - **不可以**：遞迴（MS1124）；本體內 `connect`、`option`、`unit`（MS1125，會影響副程式外的狀態）；參數或副程式和裝置、變數同名（MS1120）；引數數量不符（MS1120）。
 - `break`、`continue`、`retry` 不能跨過副程式：本體內要有自己的迴圈 / `catch`（MS1107、MS1116）。
 - 錯誤照常往外傳，呼叫端的 `try` / `catch` 攔得到；`error_line` 是實際出錯的那一行（可能在副程式內）。錯誤訊息附上**呼叫路徑**（「呼叫路徑：第 18 行 start_inverter(inv1, 15)」）。
@@ -376,7 +377,7 @@ hr[BASE + 1] = MODE_STOP
 - **只能寫在檔案最上層**（不能放在 `if`、迴圈、`try`、`finally`、`sub` 內），慣例寫在檔案開頭。
 - **整個檔案都看得到**：主程式、`finally`、**副程式**都可以直接用（副程式看不到主程式的變數，但看得到常數）。
 - 值必須是**常數運算式**：字面值、陣列、運算子、**前面**已宣告的常數。不能讀位址、不能用變數、`elapsed`、副程式呼叫或字串插值（MS1127）。要用讀到的值請用 `let`。
-- **不能重新指定**：`let MODE_RUN = …`、`repeat 3 as MODE_RUN` 是 MS1128。
+- **不能重新指定**：`let MODE_RUN = …`、`MODE_RUN = …`、`repeat 3 as MODE_RUN` 是 MS1128。
 - 值的型別就是一般的 Int、Float、Bool、時間、字串、陣列：`hr[7] == MODE_RUN` 就是整數比較。
 - 靜態檢查會代入常數的值：`hr[BASE + 70000]` 照樣報位址超出範圍，`delay SETTLE` 照樣檢查是時間。
 - `connect` 的選項（`timeout`、`baud`…）與 `option` 的值仍然要寫字面值。
@@ -384,14 +385,14 @@ hr[BASE + 1] = MODE_STOP
 
 ### 變數範圍
 
-變數是**區塊範圍**：在 `if` / 迴圈內 `let` 的新變數，離開區塊就不見了。要在區塊外使用，先在外面宣告：
+變數是**區塊範圍**：在 `if` / 迴圈內 `let` 的新變數，離開區塊就不見了。要在區塊外使用，先在外面宣告，區塊內用 `名稱 = …` 改值（`let 名稱 = …` 也可以，外層有同名變數時同樣是重新指定）：
 
 ```mbs
 connect tcp "127.0.0.1"
 let found = -1                      // 先在外層宣告
 repeat 10 as i {
     if hr[100 + i] == 0 {
-        let found = i               // 重新指定外層的 found
+        found = i                   // 改外層的 found
         break
     }
 }
@@ -406,7 +407,7 @@ log "第一個為 0 的位址：{found}"
 // expect: MS2002
 let n = 0
 repeat 10 {
-    let n = n + 1
+    n = n + 1
 }
 log "{n}"
 ```
@@ -517,7 +518,7 @@ try {
 let failures = 0
 try {
     connect tcp "192.168.1.10:502" timeout 2s
-    let failures = 0                // 連上就把外層的計數歸零
+    failures = 0                    // 連上就把外層的計數歸零
     loop {
         wait di[0] == ON
         coil[0] = ON
@@ -525,7 +526,7 @@ try {
         coil[0] = OFF
     }
 } catch comm {
-    let failures = failures + 1
+    failures = failures + 1
     log "通訊失敗第 {failures} 次：{error_code} {error_message}"
     if failures >= 10 {
         fail "連續 10 次通訊失敗，放棄"

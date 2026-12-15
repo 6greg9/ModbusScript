@@ -27,7 +27,7 @@ let t1 = elapsed
 while elapsed - t1 < 5s {
     let p = ir[0]
     if p < p_min {
-        let p_min = p
+        p_min = p
     }
     delay 1s
 }

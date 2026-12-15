@@ -320,4 +320,15 @@ public class ParserTests
 
     [Fact]
     public void IntegerOverflow_IsError() => ParseErrors("let a = 99999999999999999999");
+
+    // x = … 是指定（D-058）；其他寫法照舊是未知的陳述句
+    [Theory]
+    [InlineData("let n = 0\nn + 1\n")]        // 沒有 =：照舊是未知的陳述句
+    [InlineData("let n = 0\nn + = 1\n")]      // + 和 = 中間有空白：不是 +=
+    [InlineData("wiat hr[0] == 1\n")]
+    public void NotAssignment_KeepsUnknownStatement(string src)
+    {
+        var d = ScriptParser.Parse(src).Diagnostics;
+        Assert.Contains("未知的陳述句或關鍵字", d[0].Message);
+    }
 }

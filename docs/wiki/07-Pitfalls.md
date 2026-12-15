@@ -55,7 +55,7 @@ delay 500
 // expect: MS2002
 let n = 0
 repeat 10 {
-    let n = n + 1
+    n = n + 1
 }
 log "{n}"
 ```

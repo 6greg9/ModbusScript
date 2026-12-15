@@ -94,7 +94,7 @@ public sealed class Analyzer
         }
         foreach (var s in all)
         {
-            if (s is LetStmt l) _allVariables.Add(l.Name);
+            if (s is LetStmt { IsAssignment: false } l) _allVariables.Add(l.Name);
             else if (s is RepeatStmt { IndexName: { } idx }) _allVariables.Add(idx);
         }
         CheckSharedLinks(connects);
@@ -312,7 +312,7 @@ public sealed class Analyzer
                 {
                     constant.Used = true;
                     Error(DiagnosticCodes.AssignToConst,
-                        $"'{l.Name}' 是常數（第 {constant.Decl.Span.StartLine} 行），不能用 let 重新指定；要會變的值請換一個變數名稱", l.NameSpan);
+                        $"'{l.Name}' 是常數（第 {constant.Decl.Span.StartLine} 行），不能{(l.IsAssignment ? "" : "用 let ")}重新指定；要會變的值請換一個變數名稱", l.NameSpan);
                     break;
                 }
                 if (Lookup(l.Name) is { ReadOnly: true })
@@ -322,7 +322,17 @@ public sealed class Analyzer
                 }
                 if (Lookup(l.Name) is { IsDevice: true })
                 {
-                    Error(DiagnosticCodes.InvalidDeviceParam, $"'{l.Name}' 是裝置參數，不能用 let 指定", l.NameSpan);
+                    Error(DiagnosticCodes.InvalidDeviceParam, $"'{l.Name}' 是裝置參數，不能{(l.IsAssignment ? "" : "用 let ")}指定", l.NameSpan);
+                    break;
+                }
+                if (l.IsAssignment && Lookup(l.Name) is null)   // x = …（D-058）：只能指定已宣告的變數
+                {
+                    Error(DiagnosticCodes.UndeclaredVariable,
+                        _currentSub is not null && _allVariables.Contains(l.Name)
+                            ? $"變數 '{l.Name}' 尚未宣告；副程式看不到主程式的變數，請用參數傳進來，結果用 return 帶回"
+                            : _allVariables.Contains(l.Name)
+                                ? $"變數 '{l.Name}' 在這裡看不到：區塊內 let 的變數離開區塊就不見了；要在外面用，先在外層 let {l.Name} = …"
+                                : $"變數 '{l.Name}' 尚未宣告；第一次指定請用 let {l.Name} = …", l.NameSpan);
                     break;
                 }
                 Declare(l.Name, l.NameSpan, TypeOf(l.Value));

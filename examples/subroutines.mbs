@@ -15,7 +15,7 @@ sub start_inverter(dev, hz) {
 sub average(dev, addr, n) {
     let sum = 0
     repeat n {
-        let sum = sum + dev.hr[addr]
+        sum = sum + dev.hr[addr]
         delay 10ms
     }
     return sum / n

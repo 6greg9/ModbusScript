@@ -82,7 +82,7 @@ modscript run inverter_test.mbs --sim --trace --set di[0]=ON --set ir[1]=0x41F0
 let failures = 0
 try {
     connect tcp "192.168.1.30:502" unit 1 timeout 2s
-    let failures = 0
+    failures = 0
     loop {
         let temp = ir[0] / 10.0
         log "溫度 {temp} °C，壓力 {ir[1]} kPa"
@@ -104,7 +104,7 @@ try {
         }
     }
 } catch comm {
-    let failures = failures + 1
+    failures = failures + 1
     log "通訊中斷（第 {failures} 次）：{error_message}"
     delay 5s
     retry

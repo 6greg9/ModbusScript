@@ -151,6 +151,7 @@ finally {
 | `option key = value` | 見 4.7 |
 | `reg = expr` | 寫入 |
 | `let name = expr` | 宣告或重新指定變數 |
+| `name = expr` | 指定已宣告的變數（D-058）；名稱還沒宣告是 MS1101 |
 | `const NAME = expr` | 宣告全域常數（D-055），只能在檔案最上層。值必須是常數運算式（字面值、陣列、運算子、前面的常數）；整個檔案（含副程式、`finally`）都看得到，不能重新指定 |
 | `wait expr [for T] [every T] [timeout T] [else fail "msg"]` | 輪詢到 expr 為真。預設 `every 100ms`；沒寫 timeout 就無限等待（仍可被 Stop）。有 `for` 時 expr 要在輪詢中**連續**成立 T 才算過，一次不成立就重新計時；timeout 是從 `wait` 開始的總時間（D-052） |
 | `delay expr` | 等待指定時間，expr 必須是時間型別 |
@@ -165,7 +166,7 @@ finally {
 | `continue` | 結束這一次迭代，進入最內層迴圈的下一次（D-050） |
 | `finally { }` | 只能出現一次，且必須在檔案最後。見 6.4 |
 | `sub name(a, b) { }` | 定義副程式（D-051），只能在檔案最上層。本體只看得到參數與自己的變數；參數當成前綴使用（`a.hr[0]`）即為裝置參數 |
-| `name(expr, ...)` | 呼叫副程式。呼叫只能單獨一行，或是 `let x = name(...)` 的整個右邊 |
+| `name(expr, ...)` | 呼叫副程式。呼叫只能單獨一行，或是 `let x = name(...)`、`x = name(...)` 的整個右邊 |
 | `return [expr]` | 結束副程式回到呼叫端，可帶回一個值 |
 
 ### 4.5 運算式
@@ -226,6 +227,7 @@ stmt         : connectStmt | unitStmt | optionStmt
              | continueStmt                                   // D-050
              | constStmt                                      // D-055
              | subDecl     | callStmt   | returnStmt          // D-051
+             | assignStmt                                     // D-058
              ;
 
 connectStmt  : 'connect' transport=('tcp' | 'rtu') STRING connOpt* ('as' device=ID)? ;   // as：D-049
@@ -236,6 +238,7 @@ optionStmt   : 'option' ID '=' (ID | literal) ;
 writeStmt    : regRef '=' expr ;
 letStmt      : 'let' ID '=' expr ;
 constStmt    : 'const' ID '=' expr ;                          // D-055
+assignStmt   : ID '=' expr ;                                  // D-058
 
 waitStmt     : 'wait' expr ('for' expr)? ('every' expr)? ('timeout' expr)? ('else' failStmt)? ;   // for：D-052
 delayStmt    : 'delay' expr ;
@@ -370,7 +373,7 @@ Script 的結束狀態：`Completed`、`Failed`、`Stopped`。
 | 代碼 | 嚴重度 | 規則 |
 |---|---|---|
 | MS1001 | Error | 語法錯誤 |
-| MS1101 | Error | 使用未宣告的變數 |
+| MS1101 | Error | 使用未宣告的變數，或用 `x = …` 指定未宣告的變數（D-058） |
 | MS1102 | Error | 寫入唯讀空間（`di`、`ir`） |
 | MS1103 | Error | 在 `coil`/`di` 上使用 `.bit` 或 `:type` |
 | MS1104 | Error | bit 索引不在 0–15 |
@@ -383,7 +386,7 @@ Script 的結束狀態：`Completed`、`Failed`、`Stopped`。
 | MS1111 | Error | `finally` 內使用 `loop`、`while` 或沒有 timeout 的 `wait` |
 | MS1126 | Error | `wait … for T timeout U`，T 比 U 長（兩者都能在編譯期判定時；D-052） |
 | MS1127 | Error | `const` 不在最上層、名稱衝突、值不是常數運算式或算不出來（D-055） |
-| MS1128 | Error | `let` 或 `repeat … as` 指定常數（D-055） |
+| MS1128 | Error | `let`、`x = …` 或 `repeat … as` 指定常數（D-055） |
 | MS2001 | Warning | `while` 條件為常數真，建議用 `loop` |
 | MS2002 | Error | 迴圈內沒有會阻塞的陳述句 |
 | MS2003 | Warning | 宣告了但沒使用的變數或常數 |

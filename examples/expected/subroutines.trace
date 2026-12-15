@@ -25,15 +25,15 @@
 [t] L26    let hz = average(dev, 0, 3)
 [t] L16      let sum = 0
 [t] L17      repeat n {
-[t] L18      let sum = sum + dev.hr[addr]
+[t] L18      sum = sum + dev.hr[addr]
             TX [inv1] 00 07 00 00 00 06 03 03 00 00 00 01
             RX [inv1] 00 07 00 00 00 05 03 03 02 05 DC  (n ms)
 [t] L19      delay 10ms
-[t] L18      let sum = sum + dev.hr[addr]
+[t] L18      sum = sum + dev.hr[addr]
             TX [inv1] 00 08 00 00 00 06 03 03 00 00 00 01
             RX [inv1] 00 08 00 00 00 05 03 03 02 05 DC  (n ms)
 [t] L19      delay 10ms
-[t] L18      let sum = sum + dev.hr[addr]
+[t] L18      sum = sum + dev.hr[addr]
             TX [inv1] 00 09 00 00 00 06 03 03 00 00 00 01
             RX [inv1] 00 09 00 00 00 05 03 03 02 05 DC  (n ms)
 [t] L19      delay 10ms
@@ -47,15 +47,15 @@
 [t] L26    let hz = average(dev, 0, 3)
 [t] L16      let sum = 0
 [t] L17      repeat n {
-[t] L18      let sum = sum + dev.hr[addr]
+[t] L18      sum = sum + dev.hr[addr]
             TX [inv2] 00 0A 00 00 00 06 05 03 00 00 00 01
             RX [inv2] 00 0A 00 00 00 05 05 03 02 07 D0  (n ms)
 [t] L19      delay 10ms
-[t] L18      let sum = sum + dev.hr[addr]
+[t] L18      sum = sum + dev.hr[addr]
             TX [inv2] 00 0B 00 00 00 06 05 03 00 00 00 01
             RX [inv2] 00 0B 00 00 00 05 05 03 02 07 D0  (n ms)
 [t] L19      delay 10ms
-[t] L18      let sum = sum + dev.hr[addr]
+[t] L18      sum = sum + dev.hr[addr]
             TX [inv2] 00 0C 00 00 00 06 05 03 00 00 00 01
             RX [inv2] 00 0C 00 00 00 05 05 03 02 07 D0  (n ms)
 [t] L19      delay 10ms

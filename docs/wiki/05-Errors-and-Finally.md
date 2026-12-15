@@ -73,7 +73,7 @@ connect tcp "192.168.1.10:502"
 
 let tries = 0
 try {
-    let tries = tries + 1
+    tries = tries + 1
     hr[10] = 1
     wait hr[11] == 1 timeout 3s else fail "沒有收到 ACK"
 } catch check {
@@ -101,13 +101,13 @@ ModScript 不會自動重連。要長時間執行，就把 `connect` 放在 `try
 let failures = 0
 try {
     connect tcp "192.168.1.10:502" timeout 2s
-    let failures = 0                // 連上就把計數歸零
+    failures = 0                    // 連上就把計數歸零
     loop {
         log "壓力 = {ir[0]:f32} bar"
         delay 1s
     }
 } catch comm {
-    let failures = failures + 1
+    failures = failures + 1
     log "通訊中斷（第 {failures} 次）：{error_message}"
     if failures >= 60 {
         fail "連續 60 次通訊失敗，放棄"

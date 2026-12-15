@@ -35,7 +35,7 @@ finally {
 
 ## 回傳值
 
-`return 值` 把結果帶回呼叫端，呼叫時寫在 `let` 的右邊：
+`return 值` 把結果帶回呼叫端，呼叫時寫在 `let`（或 `x =`）的右邊：
 
 ```mbs
 connect tcp "192.168.1.10:502"
@@ -43,7 +43,7 @@ connect tcp "192.168.1.10:502"
 sub average(addr, n) {
     let sum = 0
     repeat n {
-        let sum = sum + ir[addr]
+        sum = sum + ir[addr]
         delay 100ms
     }
     return sum / n
@@ -53,7 +53,7 @@ let a = average(10, 5)
 expect a < 900 else fail "平均值 {a} 太高"
 ```
 
-呼叫**只能**單獨一行，或寫在 `let x = …` 的整個右邊。`if average(10, 5) > 900`、`hr[0] = average(10, 5)` 都不行（MS1121）：先 `let`，再用那個變數。這樣每一次呼叫都是獨立的一行，單步、trace 才對得上。
+呼叫**只能**單獨一行，或寫在 `let x = …` / `x = …` 的整個右邊。`if average(10, 5) > 900`、`hr[0] = average(10, 5)` 都不行（MS1121）：先 `let`，再用那個變數。這樣每一次呼叫都是獨立的一行，單步、trace 才對得上。
 
 ## 副程式看不到主程式的變數
 

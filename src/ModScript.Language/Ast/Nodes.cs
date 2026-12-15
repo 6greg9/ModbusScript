@@ -108,7 +108,8 @@ public sealed record OptionStmt(string Key, SourceSpan KeySpan, string? Name, Ex
 
 public sealed record WriteStmt(RegRef Target, Expr Value, SourceSpan Span) : Stmt(Span);
 
-public sealed record LetStmt(string Name, SourceSpan NameSpan, Expr Value, SourceSpan Span) : Stmt(Span);
+/// <param name="IsAssignment">true：<c>x = …</c>（D-058），只能指定已宣告的變數；false：<c>let x = …</c>。執行時兩者相同。</param>
+public sealed record LetStmt(string Name, SourceSpan NameSpan, Expr Value, SourceSpan Span, bool IsAssignment = false) : Stmt(Span);
 
 /// <summary>
 /// 全域常數（D-055）。只能在檔案最上層；值在 script 開始前算好，宣告本身不執行。

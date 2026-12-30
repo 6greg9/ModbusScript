@@ -228,7 +228,7 @@ TextDocument 不是視覺元件，放在 ViewModel 可以用 `TextAnchor` 讓斷
 ## 平台
 
 **D-039 .NET 10、slnx 與 WPF 的 TFM**
-- 所有專案改為 `net10.0`（GUI 與 GUI 測試為 `net10.0-windows10.0.19041.0`），`global.json` 鎖 SDK 10.0.401（`latestFeature`）。SPEC 第 2 節原寫 .NET 8，依使用者指示升級。
+- 所有專案改為 `net10.0`（GUI 與 GUI 測試為 `net10.0-windows10.0.19041.0`），`global.json` 鎖 SDK 10.0.401（`latestFeature`；D-059 起不再鎖 SDK）。SPEC 第 2 節原寫 .NET 8，依使用者指示升級。
 - 方案檔改用 `ModScript.slnx`（需 SDK 9.0.200 以上 / Visual Studio 2022 17.13 以上）。
 - WPF 專案的 TFM 必須帶 Windows 版本：ReactiveUI.WPF 20 只提供 `-windows10.0.19041` 的組件，用 `net*-windows` 時 NuGet 會退回 .NET Framework 版本（NU1701 警告）。
 
@@ -1233,3 +1233,6 @@ GUI 編輯器可以摺疊 `#region` / `#endregion` 包住的區段，和 Visual 
 為什麼可以接受：原本只用 `let` 的理由之一是行首的名稱一定是打錯字或裝置前綴。現在行首的名稱也可以是指定，但指定的對象必須已經宣告，打錯字仍然是錯誤（只是從語法錯誤變成 MS1101）。另一個理由「位址寫入和改變數一眼分得出來」仍然成立：位址寫入的左邊一定是 `coil`/`hr`（或 `裝置.coil`/`裝置.hr`）加 `[…]`。
 
 實作備註：文法新增 `assignStmt : ID '=' expr`；AST 沿用 `LetStmt`，`IsAssignment = true`，執行與 `let` 相同，Analyzer 多檢查名稱已宣告。補全：行首列出看得到的變數，`x = ▌` 和 `let x = ▌` 一樣。
+
+**D-059 不鎖 SDK 版本**
+拿掉 `global.json`，只用各專案的 `TargetFramework`（`net10.0`）決定 .NET 版本。原本鎖 SDK 10.0.401（D-039），只裝其他版本 SDK（例如只有 .NET 11）的電腦無法建置。現在 .NET SDK 10 以上都可以建置；執行與測試仍需要 .NET 10 runtime。C# 語言版本跟著 `net10.0`，不隨 SDK 改變。

@@ -2,7 +2,7 @@
 
 ## 取得執行檔
 
-在專案根目錄（需要 .NET 10 SDK 與 Java；Java 用於 build 時以 ANTLR 產生 parser）：
+在專案根目錄（需要 .NET SDK 10 以上與 Java；Java 用於 build 時以 ANTLR 產生 parser）：
 
 ```powershell
 dotnet build src/ModScript.Cli -c Release

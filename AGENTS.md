@@ -17,7 +17,7 @@ ModScript：操作 Modbus 裝置的腳本語言（`.mbs`）與執行器，C# / .
 
 ## 建置與測試
 
-需要 .NET 10 SDK 與 Java（ANTLR 在 build 時產生 parser）。GUI 使用 Avalonia UI，GUI 測試以 Avalonia Headless 執行。
+需要 .NET SDK 10 以上與 Java（ANTLR 在 build 時產生 parser）。GUI 使用 Avalonia UI，GUI 測試以 Avalonia Headless 執行。
 
 ```powershell
 dotnet build ModScript.slnx

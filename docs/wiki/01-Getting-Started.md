@@ -4,7 +4,7 @@
 
 ## 準備工具
 
-需要 .NET 10 SDK 與 Java（建置時用 ANTLR 產生 parser）。在專案根目錄：
+需要 .NET SDK 10 以上與 Java（建置時用 ANTLR 產生 parser）。在專案根目錄：
 
 ```powershell
 dotnet build src/ModScript.Cli -c Release

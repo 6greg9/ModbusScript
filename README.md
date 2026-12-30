@@ -19,7 +19,7 @@ finally {
 
 ## 建置與測試
 
-需要 .NET 10 SDK 與 Java（ANTLR 在 build 時產生 parser）。
+需要 .NET SDK 10 以上與 Java（ANTLR 在 build 時產生 parser）。
 
 ```sh
 dotnet build ModScript.slnx

@@ -113,10 +113,22 @@ public class FormatterTests
         Assert.Equal(expected + "\n", Fmt(input));
 
     [Fact]
-    public void BlankLines_AreNormalized()
+    public void BlankLines_KeptInside_TrimmedAtFileEnds()
     {
-        var src = "\n\n// head\n\n\n\nlet a = 1\nif a == 1 {\n\n    log \"x\"\n\n\n    log \"y\"\n\n}\n\n\n\nlog \"{a}\"\n\n\n";
-        Assert.Equal("// head\n\nlet a = 1\nif a == 1 {\n    log \"x\"\n\n    log \"y\"\n}\n\nlog \"{a}\"\n", Fmt(src));
+        // 中間的空行（連續的、區塊開頭與結尾的）原樣保留，只含空白的行變成空行
+        var body = "// head\n\n\n\nlet a = 1\nif a == 1 {\n\n    log \"x\"\n\n\n    log \"y\"\n\n}\n\n\n\nlog \"{a}\"\n";
+        Assert.Equal(body, Fmt("\n  \n" + body.Replace("{\n\n", "{\n    \t\n") + "\n  \n"));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("\n")]
+    [InlineData("\n  \n\n")]
+    public void OnlyBlankLines_BecomesEmpty(string src)
+    {
+        var r = ScriptFormatter.Format(src);
+        Assert.Equal("", r.Text);
+        Assert.Equal(1, r.MapLine(2));
     }
 
     [Fact]
@@ -177,14 +189,15 @@ public class FormatterTests
     [Fact]
     public void LineMap_FollowsRemovedBlankLines()
     {
-        var r = ScriptFormatter.Format("\n\nlet a = 1\n\n\n\nlog \"{a}\"\n");
-        Assert.Equal("let a = 1\n\nlog \"{a}\"\n", r.Text);
+        var r = ScriptFormatter.Format("\n\nlet a = 1\n\n\n\nlog \"{a}\"\n\n\n");
+        Assert.Equal("let a = 1\n\n\n\nlog \"{a}\"\n", r.Text);
         Assert.Equal(1, r.MapLine(3));      // let
-        Assert.Equal(3, r.MapLine(7));      // log
-        Assert.Equal(1, r.MapLine(1));      // 開頭的空行 → 下一個保留的行
-        Assert.Equal(2, r.MapLine(4));      // 保留下來的空行
-        Assert.Equal(2, r.MapLine(5));      // 壓掉的空行 → 保留下來的那一行空行
-        Assert.Equal(3, r.MapLine(99));
+        Assert.Equal(5, r.MapLine(7));      // log
+        Assert.Equal(1, r.MapLine(1));      // 開頭的空行 → 第一行
+        Assert.Equal(2, r.MapLine(4));      // 中間的空行保留
+        Assert.Equal(3, r.MapLine(5));
+        Assert.Equal(5, r.MapLine(8));      // 結尾的空行 → 最後一行
+        Assert.Equal(5, r.MapLine(99));
     }
 
     [Fact]

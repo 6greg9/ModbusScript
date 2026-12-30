@@ -6,8 +6,8 @@ namespace ModScript.Language;
 
 /// <summary>
 /// 格式化結果。有語法錯誤時 <see cref="Text"/> 為 null，錯誤在 <see cref="Diagnostics"/>。
-/// <see cref="LineMap"/>[原始行號 - 1] = 格式化後的行號（1-based）。連續空行壓成一行時都對應到保留的那一行；
-/// 整段被移除的空行（區塊開頭 / 結尾、檔案開頭）對應到下一個保留的行，檔案結尾的空行對應到最後一行。
+/// <see cref="LineMap"/>[原始行號 - 1] = 格式化後的行號（1-based）。
+/// 被移除的空行：檔案開頭的對應到第一行，檔案結尾的對應到最後一行。
 /// </summary>
 public sealed record FormatResult(string? Text, IReadOnlyList<Diagnostic> Diagnostics, IReadOnlyList<int> LineMap)
 {
@@ -24,7 +24,7 @@ public sealed record FormatResult(string? Text, IReadOnlyList<Diagnostic> Diagno
 /// - token 之間的空白：二元運算子、<c>=</c>、關鍵字前後一個空格；<c>,</c> 後一個空格；
 ///   <c>( ) [ ] .. . :</c> 內側不留空格；一元 <c>-</c> <c>~</c> 與運算元相連；<c>hr[</c>、<c>name(</c> 相連。
 /// - 註解原樣保留；行尾註解盡量維持原本的欄位（放不下時與程式碼間隔 2 格）。
-/// - 去掉行尾空白；連續空行壓成一行；區塊開頭與結尾的空行、檔案開頭的空行移除；檔案以一個換行結束。
+/// - 去掉行尾空白；檔案開頭與結尾的空行移除，中間的空行原樣保留（D-060）；檔案以一個換行結束。
 /// - 字串（含插值內容）不變動。
 /// 有語法錯誤時不格式化。
 /// </summary>
@@ -71,34 +71,20 @@ public static class ScriptFormatter
         // 產生輸出
         var output = new List<string>();
         var map = new int[originalLineCount];
-        var pendingBlank = new List<int>();      // 尚未決定去留的空行（原始行號）
         int depth = 0;
-        bool lastWasOpen = true;                 // 檔案開頭視同區塊開頭：前導空行移除
-
-        void MapPendingTo(int newLine)
-        {
-            foreach (var l in pendingBlank) map[l - 1] = newLine;
-            pendingBlank.Clear();
-        }
 
         foreach (var line in lines)
         {
             if (line.Code.Count == 0 && line.Comment is null)
             {
-                pendingBlank.Add(line.OriginalLine);
+                // 檔案開頭的空行移除，其他空行原樣保留（檔案結尾的最後再移除）
+                if (output.Count > 0) output.Add("");
+                map[line.OriginalLine - 1] = Math.Max(1, output.Count);
                 continue;
             }
 
             bool startsWithClose = line.Code.Count > 0 && line.Code[0].Text == "}";
             int lineDepth = Math.Max(0, startsWithClose ? depth - 1 : depth);
-
-            // 空行：區塊開頭之後、區塊結尾之前不保留；其他地方連續空行壓成一行
-            if (pendingBlank.Count > 0 && !lastWasOpen && !startsWithClose)
-            {
-                output.Add("");
-                MapPendingTo(output.Count);
-            }
-            MapPendingTo(output.Count + 1);
 
             var sb = new StringBuilder();
             sb.Append(string.Concat(Enumerable.Repeat(Indent, lineDepth)));
@@ -127,11 +113,11 @@ public static class ScriptFormatter
                 if (t.Text == "{") depth++;
                 else if (t.Text == "}") depth = Math.Max(0, depth - 1);
             }
-            lastWasOpen = line.Code.Count > 0 && line.Code[^1].Text == "{";
         }
         // 檔案結尾的空行移除，對應到最後一行
-        MapPendingTo(Math.Max(1, output.Count));
-        for (int i = 0; i < map.Length; i++) if (map[i] == 0) map[i] = Math.Max(1, output.Count);
+        while (output.Count > 0 && output[^1].Length == 0) output.RemoveAt(output.Count - 1);
+        int lastLine = Math.Max(1, output.Count);
+        for (int i = 0; i < map.Length; i++) if (map[i] == 0 || map[i] > lastLine) map[i] = lastLine;
 
         var result = string.Join(newline, output) + (output.Count > 0 ? newline : "");
         return new FormatResult((hadBom ? "﻿" : "") + result, parsed.Diagnostics, map);

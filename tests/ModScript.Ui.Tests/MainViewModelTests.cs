@@ -294,10 +294,10 @@ public class MainViewModelTests
         vm.Editor.RevealRequested += (_, l) => revealed = l;
 
         vm.FormatCommand.Execute(8);
-        Assert.Equal("connect tcp \"h\"\n\nrepeat 3 as i {\n    hr[i] = i * 10\n}\n", vm.Editor.Document.Text);
-        Assert.Equal(new[] { 4 }, vm.Editor.BreakpointLines);
-        Assert.Equal(new[] { 4 }, f.Run.Breakpoints);
-        Assert.Equal(4, revealed);
+        Assert.Equal("connect tcp \"h\"\n\n\n\nrepeat 3 as i {\n    hr[i] = i * 10\n}\n", vm.Editor.Document.Text);
+        Assert.Equal(new[] { 6 }, vm.Editor.BreakpointLines);
+        Assert.Equal(new[] { 6 }, f.Run.Breakpoints);
+        Assert.Equal(6, revealed);
         Assert.True(vm.IsDirty);
         Assert.StartsWith("已格式化", vm.StatusText);
 
